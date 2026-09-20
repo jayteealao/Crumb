@@ -32,7 +32,10 @@ android {
 
     buildTypes {
         release {
-            minifyEnabled true
+            // Library-level shrinking with no keep rules removed every class from the
+            // release AAR (NoClassDefFoundError: TwitterOAuthCoordinator at app launch).
+            // Shrinking is decided by the app module, as in every other library module.
+            minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }

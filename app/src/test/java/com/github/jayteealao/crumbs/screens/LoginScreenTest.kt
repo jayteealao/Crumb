@@ -134,6 +134,60 @@ class LoginScreenTest {
         assertTrue(fired)
     }
 
+    // Debug-only skip-auth affordance: rendered only when the hoisted isDebug flag is set.
+    @Test
+    fun loginScreen_debug_showsSkipAuth() {
+        composeTestRule.setContent {
+            CrumbsTheme {
+                LoginScreen(
+                    uiState = LoginUiState(isDebug = true),
+                    onConnectTwitter = {},
+                    onConnectReddit = {},
+                    onSkipAuth = {},
+                )
+            }
+        }
+        composeTestRule.onNodeWithTag("login-skip-auth").assertIsDisplayed()
+        composeTestRule.onNodeWithText("SKIP AUTH (DEBUG)").assertIsDisplayed()
+    }
+
+    @Test
+    fun loginScreen_skipAuth_invokesCallback() {
+        var fired = false
+        composeTestRule.setContent {
+            CrumbsTheme {
+                LoginScreen(
+                    uiState = LoginUiState(isDebug = true),
+                    onConnectTwitter = {},
+                    onConnectReddit = {},
+                    onSkipAuth = { fired = true },
+                )
+            }
+        }
+        composeTestRule.onNodeWithTag("login-skip-auth").performClick()
+        assertTrue(fired)
+    }
+
+    // With isDebug = false (the release value of BuildConfig.DEBUG) the button must not exist
+    // while the three sign-in CTAs still render.
+    @Test
+    fun loginScreen_notDebug_hidesSkipAuth() {
+        composeTestRule.setContent {
+            CrumbsTheme {
+                LoginScreen(
+                    uiState = LoginUiState(isDebug = false),
+                    onConnectTwitter = {},
+                    onConnectReddit = {},
+                    onSkipAuth = {},
+                )
+            }
+        }
+        composeTestRule.onNodeWithTag("login-skip-auth").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("login-google-cta").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("login-twitter-cta").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("login-reddit-cta").assertIsDisplayed()
+    }
+
     // Roborazzi snapshots for the Firebase auth surface — 4 states × 2 themes.
 
     @Test
