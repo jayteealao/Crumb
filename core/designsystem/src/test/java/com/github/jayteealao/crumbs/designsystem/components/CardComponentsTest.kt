@@ -4,6 +4,7 @@ import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
@@ -844,5 +845,51 @@ class CardComponentsTest {
         composeTestRule.onNodeWithTag("bookmark-card-strikethrough").assertIsDisplayed()
         composeTestRule.onNodeWithTag("card-body-text").assertDoesNotExist()
         composeTestRule.onNodeWithTag("card-title").assertDoesNotExist()
+    }
+
+    @Test
+    fun twitterThread_rendersOthersCount() {
+        composeTestRule.setContent {
+            TestCrumbsTheme(darkTheme = false) {
+                CrumbsBookmarkCard(bookmark = twitterThreadBookmark, onCardClick = {})
+            }
+        }
+
+        // threadCount counts the conversation's bookmarked tweets including this one (12).
+        composeTestRule.onNodeWithTag("card-thread-more").assertTextEquals("↳ + 11 MORE")
+    }
+
+    @Test
+    fun twitterThread_twoTweets_rendersOneMore() {
+        composeTestRule.setContent {
+            TestCrumbsTheme(darkTheme = false) {
+                CrumbsBookmarkCard(bookmark = twitterThreadBookmark.copy(threadCount = 2), onCardClick = {})
+            }
+        }
+
+        composeTestRule.onNodeWithTag("card-thread-more").assertTextEquals("↳ + 1 MORE")
+    }
+
+    @Test
+    fun twitterThread_expanded_hidesContinuation() {
+        composeTestRule.setContent {
+            TestCrumbsTheme(darkTheme = false) {
+                CrumbsBookmarkCard(bookmark = twitterThreadBookmark, onCardClick = {}, isExpanded = true)
+            }
+        }
+
+        composeTestRule.onNodeWithTag("card-thread-more").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("card-body-text").assertIsDisplayed()
+    }
+
+    @Test
+    fun redditPost_hasNoContinuation() {
+        composeTestRule.setContent {
+            TestCrumbsTheme(darkTheme = false) {
+                CrumbsBookmarkCard(bookmark = redditPostBookmark, onCardClick = {})
+            }
+        }
+
+        composeTestRule.onNodeWithTag("card-thread-more").assertDoesNotExist()
     }
 }

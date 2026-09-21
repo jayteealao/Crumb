@@ -569,7 +569,9 @@ private fun BookmarkCardQuotedTweet(
 
 /**
  * Body section of the card: the preview text, the Reddit-only title above it,
- * and the optional thread continuation indicator ("↳ + N MORE").
+ * and the optional thread continuation indicator ("↳ + N MORE"), where N is the
+ * number of other bookmarked tweets in the conversation. The indicator is
+ * omitted on the expanded root card, where the reply rows continue the thread.
  *
  * The layout forks on [Bookmark.source]. A tweet has no title, so
  * [TwitterCardBody] renders the preview alone with a 5-line clamp (lifted when
@@ -641,12 +643,16 @@ private fun TwitterCardBody(
                     color = colors.ink,
                 ),
     )
-    if (bookmark.isThread) {
+    // Continuation indicator: the other bookmarked tweets in the conversation
+    // (threadCount includes this one). Omitted on the expanded detail root card,
+    // where the reply rows are the continuation.
+    if (bookmark.isThread && !isExpanded) {
         Spacer(Modifier.height(spacing.xs))
         Text(
-            text = "↳ + ${bookmark.threadCount} MORE",
+            text = "↳ + ${bookmark.threadCount - 1} MORE",
             style = typography.captionMono,
             color = colors.ink,
+            modifier = Modifier.testTag("card-thread-more"),
         )
     }
 }
