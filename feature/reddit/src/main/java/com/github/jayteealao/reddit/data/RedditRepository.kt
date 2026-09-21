@@ -8,6 +8,7 @@ import com.github.jayteealao.crumbs.data.FilterState
 import com.github.jayteealao.crumbs.data.SyncErrorBus
 import com.github.jayteealao.crumbs.data.SyncErrorEvent
 import com.github.jayteealao.crumbs.data.TagRepository
+import com.github.jayteealao.crumbs.data.TypeFilter
 import com.github.jayteealao.crumbs.data.di.ApplicationScope
 import com.github.jayteealao.crumbs.data.withAuthRefreshSingleFlight
 import com.github.jayteealao.crumbs.models.BookmarkSource
@@ -179,15 +180,16 @@ class RedditRepository
         fun getPagingPosts() =
             Pager(
                 config = PagingConfig(pageSize = 20),
-                pagingSourceFactory = { redditDao.getPostsTombstoneAware() },
+                pagingSourceFactory = { redditDao.getPostsTombstoneAware(TypeFilter.ALL.name) },
             ).flow
 
         fun pagingPostsData(filter: FilterState): Flow<PagingData<RedditPostData>> {
+            val type = filter.type.name
             val sourceFactory: () -> androidx.paging.PagingSource<Int, RedditPostData> =
                 if (filter.selectedTags.isNotEmpty()) {
-                    { redditDao.getPostsByTagsTombstoneAware(filter.selectedTags.toList()) }
+                    { redditDao.getPostsByTagsTombstoneAware(filter.selectedTags.toList(), type) }
                 } else {
-                    { redditDao.getPostsTombstoneAware() }
+                    { redditDao.getPostsTombstoneAware(type) }
                 }
             return Pager(
                 config = PagingConfig(pageSize = 20),

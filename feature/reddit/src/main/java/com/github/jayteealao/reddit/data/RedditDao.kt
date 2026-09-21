@@ -11,6 +11,21 @@ import com.github.jayteealao.reddit.models.RedditPostEntity
 import com.github.jayteealao.reddit.models.RedditTagCrossRef
 
 /**
+ * The `:type` filter predicate shared — byte-for-byte, by construction — by every Reddit feed
+ * query ([RedditDao.getPostsTombstoneAware] / [RedditDao.getPostsByTagsTombstoneAware]). It mirrors
+ * the card's content-type rule (`RedditPostData.toBookmark`): VIDEO = `is_video`, IMAGE = a real
+ * thumbnail, ARTICLE = an external link post, TEXT = a self post with neither; a Reddit post is
+ * never a THREAD. Room folds `const val` templates at compile time. Expects the post alias `p`.
+ */
+private const val TYPE_PREDICATE = """
+            :type = 'ALL'
+            OR (:type = 'VIDEO'   AND p.is_video = 1)
+            OR (:type = 'IMAGE'   AND p.is_video = 0 AND p.thumbnail IS NOT NULL AND p.thumbnail NOT IN ('self', 'default', 'nsfw'))
+            OR (:type = 'ARTICLE' AND p.is_video = 0 AND (p.thumbnail IS NULL OR p.thumbnail IN ('self', 'default', 'nsfw')) AND p.is_self = 0)
+            OR (:type = 'TEXT'    AND p.is_video = 0 AND (p.thumbnail IS NULL OR p.thumbnail IN ('self', 'default', 'nsfw')) AND p.is_self = 1)
+"""
+
+/**
  * DAO for Reddit saved posts
  */
 @Dao
@@ -45,10 +60,11 @@ interface RedditDao {
         SELECT p.* FROM reddit_posts p
         LEFT JOIN deleted_bookmarks d ON p.id = d.bookmarkId AND d.source = 'reddit'
         WHERE d.bookmarkId IS NULL
+          AND ($TYPE_PREDICATE)
         ORDER BY p.`order` DESC
     """,
     )
-    fun getPostsTombstoneAware(): PagingSource<Int, RedditPostData>
+    fun getPostsTombstoneAware(type: String): PagingSource<Int, RedditPostData>
 
     @Transaction
     @Query(
@@ -58,11 +74,15 @@ interface RedditDao {
         INNER JOIN reddit_tag_crossref rtc ON rtc.postId = p.id
         WHERE d.bookmarkId IS NULL
           AND rtc.tagName IN (:tagNames)
+          AND ($TYPE_PREDICATE)
         GROUP BY p.id
         ORDER BY p.`order` DESC
     """,
     )
-    fun getPostsByTagsTombstoneAware(tagNames: List<String>): PagingSource<Int, RedditPostData>
+    fun getPostsByTagsTombstoneAware(
+        tagNames: List<String>,
+        type: String,
+    ): PagingSource<Int, RedditPostData>
 
     /**
      * Get latest post (for pagination tracking)
