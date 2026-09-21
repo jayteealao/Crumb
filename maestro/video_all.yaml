@@ -8,6 +8,9 @@
 #
 # NOTE: like video.yaml, this flow runs on the seeded emulator only (wipe: true) and is
 # not in scripts/run-maestro.ps1's fixed list; run it by name with `maestro test`.
+# Like video.yaml, the Twitter rows render only behind the server-auth gate: the Twitter
+# tab needs sync_status.linked and the All tab's Twitter section additionally needs a
+# Firebase session, so the emulator must be signed in and linked before this flow runs.
 appId: com.github.jayteealao.crumbs
 ---
 - launchApp:
@@ -36,14 +39,18 @@ appId: com.github.jayteealao.crumbs
 - copyTextFrom:
     id: "index-strip-index"
     index: 0
+# A real rowid, never the 000 placeholder, or the parity check below would be vacuous
+# (the All tab's count cell and its Reddit rows legitimately read 000).
+- assertTrue: ${maestro.copiedText != '000'}
 - tapOn:
     id: "nav-tab-all"
 - extendedWaitUntil:
     visible:
       id: "all-bookmarks-feed"
     timeout: 5000
+# The Twitter card's rowid number reappears on All. (No global "no 000" check: the All
+# tab's count cell and the seeded Reddit rows legitimately read 000.)
 - assertVisible: "${maestro.copiedText}"
-- assertNotVisible: "000"
 
 # --- Inline player on All: poster + play badge present, tap plays with controls ---
 - scrollUntilVisible:

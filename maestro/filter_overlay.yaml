@@ -52,7 +52,9 @@ appId: com.github.jayteealao.crumbs
     visible:
       id: "filter-overlay"
     timeout: 3000
+# The backdrop node spans the whole screen, so its centre lies inside the floating
+# filter card; tap the hatched area above the card instead.
 - tapOn:
-    id: "overlay-shell-backdrop"
+    point: "50%,10%"
 - assertNotVisible:
     id: "filter-overlay"

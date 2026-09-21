@@ -2,6 +2,9 @@
 # The overlay is composed above the home chrome, outside the scaffold, so its scrim
 # also covers the top-bar search action, the filter bar and the bottom nav: an outside
 # tap on any of them only dismisses the overlay and never navigates or switches tab.
+# While the overlay is open, Compose prunes the occluded chrome from the accessibility
+# tree (the full-screen backdrop covers it), so the covered controls cannot be addressed
+# by id; the outside taps below land on their screen positions instead.
 # Uses text-based selectors for the action cells. Each action's downstream behavior
 # (TAG opens dialog, OPEN launches browser, SHARE opens chooser, DELETE shows snackbar)
 # is exercised in happy_path.
@@ -41,13 +44,34 @@ appId: com.github.jayteealao.crumbs
 - assertVisible: "DELETE"
 
 # --- An outside tap on the search action dismisses without opening Search ---
+# (top-bar-trailing-search sits at the top-right corner of the top bar)
 - tapOn:
-    id: "top-bar-trailing-search"
+    point: "92%,8%"
 - assertNotVisible: "DELETE"
 - assertVisible:
     id: "home-screen"
 - assertNotVisible:
     id: "search-screen"
+# Positive control: the same point opens Search once the overlay is closed, so the
+# tap above really landed on the search action and not on empty backdrop.
+- tapOn:
+    point: "92%,8%"
+- extendedWaitUntil:
+    visible:
+      id: "search-screen"
+    timeout: 3000
+- back
+# Home re-opens on its default tab after the Search round-trip, so re-select All.
+- extendedWaitUntil:
+    visible:
+      id: "home-screen"
+    timeout: 5000
+- tapOn:
+    id: "nav-tab-all"
+- extendedWaitUntil:
+    visible:
+      id: "all-bookmarks-feed"
+    timeout: 5000
 
 # --- An outside tap on a bottom tab dismisses without switching the tab ---
 - longPressOn:
@@ -56,11 +80,24 @@ appId: com.github.jayteealao.crumbs
 - extendedWaitUntil:
     visible: "DELETE"
     timeout: 3000
+# (nav-tab-twitter is the left-most bottom tab)
 - tapOn:
-    id: "nav-tab-twitter"
+    point: "12%,94%"
 - assertNotVisible: "DELETE"
 - assertVisible:
     id: "all-bookmarks-feed"
+# Positive control: the same point switches to the Twitter tab once the overlay is closed.
+- tapOn:
+    point: "12%,94%"
+- assertVisible:
+    id: "nav-tab-twitter"
+    selected: true
+- tapOn:
+    id: "nav-tab-all"
+- extendedWaitUntil:
+    visible:
+      id: "all-bookmarks-feed"
+    timeout: 5000
 
 # --- Back dismisses the popup ---
 - longPressOn:
