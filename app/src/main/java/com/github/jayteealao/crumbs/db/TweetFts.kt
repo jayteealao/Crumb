@@ -33,12 +33,17 @@ interface TweetFtsDao {
      * `TweetData.toBookmark()` — no extra round-trip to enrich author /
      * media / public-metrics after the FTS hit. The tombstone LEFT JOIN
      * mirrors the feed paging queries so soft-deleted bookmarks never leak
-     * into search results.
+     * into search results, and the `thread_count` projection mirrors
+     * `TweetDao.getTweetsTombstoneAware` so a search hit carries the same
+     * thread flag as its feed card.
      */
     @Transaction
     @Query(
         """
-        SELECT t.rowid AS db_rowid, t.* FROM tweetEntity t
+        SELECT t.rowid AS db_rowid,
+               1 + (SELECT COUNT(*) FROM tweetEntity s WHERE s.conversation_id = t.conversation_id AND s.id <> t.id AND s.referenced = 0 AND t.conversation_id <> '') AS thread_count,
+               t.*
+        FROM tweetEntity t
         JOIN tweet_fts f ON t.rowid = f.rowid
         LEFT JOIN deleted_bookmarks d ON t.id = d.bookmarkId AND d.source = 'twitter'
         WHERE tweet_fts MATCH :q

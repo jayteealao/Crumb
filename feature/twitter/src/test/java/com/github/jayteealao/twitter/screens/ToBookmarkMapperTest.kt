@@ -14,6 +14,7 @@ import com.github.jayteealao.twitter.models.TwitterUserEntity
 import com.github.jayteealao.twitter.models.Variant
 import com.github.jayteealao.twitter.util.parseTweetTimestamp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -131,6 +132,8 @@ class ToBookmarkMapperTest {
         textAnnotations: List<TweetTextEntityAnnotation> = emptyList(),
         referencedTweets: List<TweetReferencedTweets> = emptyList(),
         quotedTweets: List<QuotedTweetData> = emptyList(),
+        conversationId: String = "t1",
+        threadCount: Int = 1,
     ): TweetData =
         TweetData(
             tweet =
@@ -139,7 +142,7 @@ class ToBookmarkMapperTest {
                     text = text,
                     createdAt = createdAt,
                     authorId = "u1",
-                    conversationId = "t1",
+                    conversationId = conversationId,
                     inReplyToUserId = null,
                     lang = "en",
                     retrievedAt = retrievedAt,
@@ -161,7 +164,34 @@ class ToBookmarkMapperTest {
             tweetTextAnnotation = textAnnotations,
             referencedTweets = referencedTweets,
             quotedTweets = quotedTweets,
+            threadCount = threadCount,
         )
+
+    @Test
+    fun isThread_true_whenAnotherBookmarkedTweetSharesConversation() {
+        val bookmark = tweetData(threadCount = 2).toBookmark()
+        assertTrue(bookmark.isThread)
+        assertEquals(2, bookmark.threadCount)
+    }
+
+    @Test
+    fun isThread_true_whenConversationDiffersFromId_countStaysOne() {
+        val bookmark = tweetData(conversationId = "root-1").toBookmark()
+        assertTrue(bookmark.isThread)
+        assertEquals(1, bookmark.threadCount)
+    }
+
+    @Test
+    fun isThread_false_forPlainTweet() {
+        val bookmark = tweetData().toBookmark()
+        assertFalse(bookmark.isThread)
+        assertEquals(1, bookmark.threadCount)
+    }
+
+    @Test
+    fun threadCount_passesThrough() {
+        assertEquals(7, tweetData(threadCount = 7).toBookmark().threadCount)
+    }
 
     @Test
     fun usesServerRetrievedAtWhenPresent() {

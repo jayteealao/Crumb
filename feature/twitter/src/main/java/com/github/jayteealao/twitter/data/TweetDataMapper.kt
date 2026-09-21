@@ -113,8 +113,12 @@ fun TweetData.toBookmark(tags: List<String> = emptyList()): Bookmark {
         contentType = contentType,
         savedAt = timestamp,
         tags = tags,
-        isThread = false,
-        threadCount = 1,
+        // Mirrors the DAO THREAD predicate over the row: a reply (conversation id
+        // differs from the tweet id) or a conversation with another bookmarked tweet
+        // (thread_count > 1). threadCount is the number of bookmarked tweets in the
+        // conversation, this one included, computed locally by the query.
+        isThread = tweet.conversationId != tweet.id || threadCount > 1,
+        threadCount = threadCount,
         isDeleted = false,
         pendingDelete = tweet.pendingDelete,
         sourceUrl = "https://twitter.com/${user.username}/status/${tweet.id}",

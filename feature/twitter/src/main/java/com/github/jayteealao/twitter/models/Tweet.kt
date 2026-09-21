@@ -116,10 +116,18 @@ data class TweetData(
     val quotedTweets: List<QuotedTweetData> = emptyList(),
     // Display-only SQLite rowid, surfaced by the feed queries via
     // `SELECT t.rowid AS db_rowid`. Scalar (not part of the @Embedded entity)
-    // so it never participates in writes. Defaults to 0 for any query path that
-    // does not project the alias (e.g. relation-only reads), keeping Room from
-    // erroring on a missing column. The card renders it as the per-row number.
+    // so it never participates in writes. Room maps a non-null property only
+    // from the result set (room-compiler 2.8.4, DataClassRowAdapter
+    // `dataClassMissingNonNull`), so a TweetData query that omits the alias
+    // fails to compile; the Kotlin default serves hand-built fixtures only.
+    // The card renders it as the per-row number.
     @ColumnInfo(name = "db_rowid") val dbRowId: Long = 0L,
+    // Bookmarked (`referenced = 0`) tweets in this tweet's conversation, this
+    // one included, projected by every TweetData query as `thread_count`. The
+    // sibling rule is the THREAD type-filter predicate's EXISTS body, so the
+    // card flag and the filter agree. Same Room rule as [dbRowId]: a query
+    // that omits the alias fails to compile; the default serves fixtures only.
+    @ColumnInfo(name = "thread_count") val threadCount: Int = 1,
 )
 
 /**

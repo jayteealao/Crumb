@@ -71,7 +71,9 @@ data class Bookmark(
     val tags: List<String> = emptyList(),
     // Thread-specific fields
     val isThread: Boolean = false,
-    val threadCount: Int = 1, // Number of tweets in thread
+    // Bookmarked tweets in the conversation, this one included (Twitter only; 1 for
+    // Reddit). The card renders `threadCount - 1` as "↳ + N MORE".
+    val threadCount: Int = 1,
     val threadExpanded: Boolean = false,
     // Status fields
     val isDeleted: Boolean = false, // Original source deleted/unavailable

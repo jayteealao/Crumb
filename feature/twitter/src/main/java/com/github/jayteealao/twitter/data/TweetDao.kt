@@ -149,13 +149,35 @@ interface TweetDao {
     }
 
     @Transaction
-    @Query("SELECT rowid AS db_rowid, * FROM tweetEntity WHERE referenced = false ORDER BY retrieved_at DESC, created_at DESC")
+    @Query(
+        """
+        SELECT t.rowid AS db_rowid,
+               1 + (SELECT COUNT(*) FROM tweetEntity s WHERE s.conversation_id = t.conversation_id AND s.id <> t.id AND s.referenced = 0 AND t.conversation_id <> '') AS thread_count,
+               t.*
+        FROM tweetEntity t
+        WHERE t.referenced = 0
+        ORDER BY t.retrieved_at DESC, t.created_at DESC
+        """,
+    )
     fun getTweets(): PagingSource<Int, TweetData>
 
+    /**
+     * Every `TweetData` query projects `thread_count`: the number of bookmarked
+     * (`referenced = 0`) tweets in the row's conversation, the row itself included.
+     * The sibling rule inside the count is the THREAD `:type` predicate's `EXISTS`
+     * body below, so the card's thread flag and the filter cannot disagree; keep the
+     * two in step. The one addition is `t.conversation_id <> ''`, which stops legacy
+     * rows with a blank conversation id from counting each other (the predicate still
+     * lists them under THREAD, and the mapper's `conversationId != id` disjunct keeps
+     * their flag true). Sibling tombstones are not consulted on either side.
+     */
     @Transaction
     @Query(
         """
-        SELECT t.rowid AS db_rowid, t.* FROM tweetEntity t
+        SELECT t.rowid AS db_rowid,
+               1 + (SELECT COUNT(*) FROM tweetEntity s WHERE s.conversation_id = t.conversation_id AND s.id <> t.id AND s.referenced = 0 AND t.conversation_id <> '') AS thread_count,
+               t.*
+        FROM tweetEntity t
         LEFT JOIN deleted_bookmarks d ON t.id = d.bookmarkId AND d.source = 'twitter'
         WHERE t.referenced = 0
           AND d.bookmarkId IS NULL
@@ -183,7 +205,10 @@ interface TweetDao {
     @Transaction
     @Query(
         """
-        SELECT t.rowid AS db_rowid, t.* FROM tweetEntity t
+        SELECT t.rowid AS db_rowid,
+               1 + (SELECT COUNT(*) FROM tweetEntity s WHERE s.conversation_id = t.conversation_id AND s.id <> t.id AND s.referenced = 0 AND t.conversation_id <> '') AS thread_count,
+               t.*
+        FROM tweetEntity t
         LEFT JOIN deleted_bookmarks d ON t.id = d.bookmarkId AND d.source = 'twitter'
         INNER JOIN tweet_tags tt ON tt.tweetId = t.id
         WHERE t.referenced = 0
@@ -305,7 +330,10 @@ interface TweetDao {
     @Transaction
     @Query(
         """
-        SELECT t.rowid AS db_rowid, t.* FROM tweetEntity t
+        SELECT t.rowid AS db_rowid,
+               1 + (SELECT COUNT(*) FROM tweetEntity s WHERE s.conversation_id = t.conversation_id AND s.id <> t.id AND s.referenced = 0 AND t.conversation_id <> '') AS thread_count,
+               t.*
+        FROM tweetEntity t
         LEFT JOIN deleted_bookmarks d ON t.id = d.bookmarkId AND d.source = 'twitter'
         WHERE t.id = :id
           AND t.referenced = 0
@@ -326,7 +354,10 @@ interface TweetDao {
     @Transaction
     @Query(
         """
-        SELECT t.rowid AS db_rowid, t.* FROM tweetEntity t
+        SELECT t.rowid AS db_rowid,
+               1 + (SELECT COUNT(*) FROM tweetEntity s WHERE s.conversation_id = t.conversation_id AND s.id <> t.id AND s.referenced = 0 AND t.conversation_id <> '') AS thread_count,
+               t.*
+        FROM tweetEntity t
         LEFT JOIN deleted_bookmarks d ON t.id = d.bookmarkId AND d.source = 'twitter'
         WHERE t.conversation_id = :conversationId
           AND t.referenced = 0
