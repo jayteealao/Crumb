@@ -871,6 +871,21 @@ class CardComponentsTest {
     }
 
     @Test
+    fun twitterThread_loneReply_rendersZeroMore() {
+        // A reply whose conversation holds no other bookmarked tweet is still a thread
+        // (conversation id differs from the tweet id) with threadCount = 1, so the
+        // continuation block renders and reads "+ 0 MORE".
+        composeTestRule.setContent {
+            TestCrumbsTheme(darkTheme = false) {
+                CrumbsBookmarkCard(bookmark = twitterThreadBookmark.copy(threadCount = 1), onCardClick = {})
+            }
+        }
+
+        composeTestRule.onNodeWithTag("card-thread-more").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("card-thread-more").assertTextEquals("↳ + 0 MORE")
+    }
+
+    @Test
     fun twitterThread_expanded_hidesContinuation() {
         composeTestRule.setContent {
             TestCrumbsTheme(darkTheme = false) {
