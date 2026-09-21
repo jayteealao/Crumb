@@ -37,6 +37,10 @@ import com.github.jayteealao.crumbs.designsystem.theme.LocalCrumbsTypography
 //
 // All cell labels are caller-formatted strings — HomeScreen builds them from
 // item count, selected chip ids, and current sort, then passes them in.
+// `sortAccent` paints the sort cell in the accent colour: the tweet detail
+// screen uses that cell as its OPEN ↗ control, so the affordance reads as a
+// primary action rather than a secondary sort toggle. Default keeps the
+// onSurfaceVariant render the home feed uses.
 
 // Retained for source compatibility with callers that still import FilterMode /
 // FilterChipItem; both move into FilterOverlay's domain.
@@ -59,6 +63,7 @@ fun CrumbsFilterBar(
     sortLabel: String,
     onFilterClick: () -> Unit,
     onSortClick: () -> Unit,
+    sortAccent: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalCrumbsColors.current
@@ -136,7 +141,7 @@ fun CrumbsFilterBar(
                 Text(
                     text = sortLabel,
                     style = typography.captionMono,
-                    color = colors.onSurfaceVariant,
+                    color = if (sortAccent) colors.accent else colors.onSurfaceVariant,
                 )
             }
         }

@@ -75,7 +75,12 @@ fun CrumbsBookmarkCard(
     onCardClick: (String) -> Unit,
     onLongPress: (Bookmark, Offset) -> Unit = { _, _ -> },
     index: Int = 0,
+    // isExpanded lifts the Twitter body clamp (5 lines in the feed) so the detail
+    // root card shows the whole tweet. invertIndex swaps the index cell to ink
+    // background + accent text, as the detail root card and search hits render.
+    // Both default to the feed render, so existing callers are unchanged.
     isExpanded: Boolean = false,
+    invertIndex: Boolean = false,
     onConfirmDeletePending: ((String) -> Unit)? = null,
     onCancelDeletePending: ((String) -> Unit)? = null,
     indexOverride: String? = null,
@@ -132,6 +137,8 @@ fun CrumbsBookmarkCard(
                 onCardClick = onCardClick,
                 onLongPress = onLongPress,
                 index = index,
+                isExpanded = isExpanded,
+                invertIndex = invertIndex,
                 indexOverride = indexOverride,
                 onImageClick = onImageClick,
                 videoPlayer = videoPlayer,
@@ -147,6 +154,8 @@ fun CrumbsBookmarkCard(
             onCardClick = onCardClick,
             onLongPress = onLongPress,
             index = index,
+            isExpanded = isExpanded,
+            invertIndex = invertIndex,
             indexOverride = indexOverride,
             onImageClick = onImageClick,
             videoPlayer = videoPlayer,
@@ -165,6 +174,8 @@ private fun BookmarkCardContent(
     onCardClick: (String) -> Unit,
     onLongPress: (Bookmark, Offset) -> Unit,
     index: Int,
+    isExpanded: Boolean = false,
+    invertIndex: Boolean = false,
     indexOverride: String? = null,
     onImageClick: (index: Int) -> Unit = {},
     videoPlayer: Player? = null,
@@ -249,6 +260,7 @@ private fun BookmarkCardContent(
                 source = bookmark.source,
                 author = bookmark.author,
                 trailing = bookmark.savedAt.toRelativeTime(),
+                inverted = invertIndex,
             )
             // 1.5dp hairline separator below the strip.
             Box(
@@ -263,7 +275,7 @@ private fun BookmarkCardContent(
             Column(
                 modifier = Modifier.padding(spacing.cardContentInset),
             ) {
-                BookmarkCardBody(bookmark = bookmark, onLinkClick = onLinkClick)
+                BookmarkCardBody(bookmark = bookmark, isExpanded = isExpanded, onLinkClick = onLinkClick)
                 Spacer(Modifier.height(spacing.sm))
                 BookmarkCardFooter(bookmark = bookmark)
             }
@@ -560,7 +572,8 @@ private fun BookmarkCardQuotedTweet(
  * and the optional thread continuation indicator ("↳ + N MORE").
  *
  * The layout forks on [Bookmark.source]. A tweet has no title, so
- * [TwitterCardBody] renders the preview alone with a 5-line clamp; a Reddit
+ * [TwitterCardBody] renders the preview alone with a 5-line clamp (lifted when
+ * [isExpanded], the detail root card); a Reddit
  * post has one, so [RedditCardBody] keeps the uppercase headline above a
  * 3-line preview. The pending-delete strike and its
  * `bookmark-card-strikethrough` test tag sit on the title for Reddit and on
@@ -577,10 +590,11 @@ private fun BookmarkCardQuotedTweet(
 @Composable
 private fun BookmarkCardBody(
     bookmark: Bookmark,
+    isExpanded: Boolean,
     onLinkClick: (String) -> Unit,
 ) {
     when (bookmark.source) {
-        BookmarkSource.Twitter -> TwitterCardBody(bookmark = bookmark, onLinkClick = onLinkClick)
+        BookmarkSource.Twitter -> TwitterCardBody(bookmark = bookmark, isExpanded = isExpanded, onLinkClick = onLinkClick)
         BookmarkSource.Reddit -> RedditCardBody(bookmark = bookmark, onLinkClick = onLinkClick)
     }
 }
@@ -588,6 +602,7 @@ private fun BookmarkCardBody(
 @Composable
 private fun TwitterCardBody(
     bookmark: Bookmark,
+    isExpanded: Boolean,
     onLinkClick: (String) -> Unit,
 ) {
     val colors = LocalCrumbsColors.current
@@ -611,7 +626,9 @@ private fun TwitterCardBody(
             ),
         style = typography.bodyMono,
         color = colors.ink,
-        maxLines = 5,
+        // The feed clamps at 5 lines; the detail root card (isExpanded) shows every line.
+        // Ellipsis stays: with an unbounded line count nothing overflows, so it never draws.
+        maxLines = if (isExpanded) Int.MAX_VALUE else 5,
         overflow = TextOverflow.Ellipsis,
         onTextLayout = { layout = it },
         modifier =
