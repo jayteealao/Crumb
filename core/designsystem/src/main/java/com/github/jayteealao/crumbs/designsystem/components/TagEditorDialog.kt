@@ -230,7 +230,7 @@ fun TagEditorDialog(
                     CrumbsButton(
                         onClick = onDismiss,
                         text = "Cancel",
-                        style = CrumbsButtonVariant.Secondary,
+                        style = CrumbsButtonVariant.Ghost,
                         modifier =
                             Modifier
                                 .weight(1f)

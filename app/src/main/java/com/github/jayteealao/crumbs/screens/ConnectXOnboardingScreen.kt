@@ -71,7 +71,7 @@ fun ConnectXOnboardingScreen(
         CrumbsButton(
             onClick = onSkip,
             text = "SKIP FOR NOW",
-            style = ButtonStyle.Secondary,
+            style = ButtonStyle.Ghost,
             modifier = Modifier.testTag("connect-x-skip"),
         )
     }

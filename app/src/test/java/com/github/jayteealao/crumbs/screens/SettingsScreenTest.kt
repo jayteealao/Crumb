@@ -1,8 +1,11 @@
 package com.github.jayteealao.crumbs.screens
 
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import com.dropbox.differ.SimpleImageComparator
 import com.github.jayteealao.crumbs.designsystem.theme.CrumbsTheme
 import com.github.jayteealao.twitter.data.dto.SyncStatus
@@ -95,5 +98,37 @@ class SettingsScreenTest {
         composeTestRule
             .onRoot()
             .captureRoboImage("src/test/screenshots/SettingsScreen_disconnected_dark.png", options)
+    }
+
+    private fun openDisconnectConfirm() {
+        composeTestRule.onNodeWithTag("settings-disconnect-x").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings-disconnect-overlay").assertIsDisplayed()
+    }
+
+    @Test
+    fun settings_disconnectConfirm_light() {
+        composeTestRule.setContent {
+            CrumbsTheme(darkTheme = false) {
+                SettingsScreen(syncStatus = linkedStatus, onDisconnectClick = {})
+            }
+        }
+        openDisconnectConfirm()
+        composeTestRule
+            .onRoot()
+            .captureRoboImage("src/test/screenshots/SettingsScreen_disconnectConfirm_light.png", options)
+    }
+
+    @Test
+    fun settings_disconnectConfirm_dark() {
+        composeTestRule.setContent {
+            CrumbsTheme(darkTheme = true) {
+                SettingsScreen(syncStatus = linkedStatus, onDisconnectClick = {})
+            }
+        }
+        openDisconnectConfirm()
+        composeTestRule
+            .onRoot()
+            .captureRoboImage("src/test/screenshots/SettingsScreen_disconnectConfirm_dark.png", options)
     }
 }

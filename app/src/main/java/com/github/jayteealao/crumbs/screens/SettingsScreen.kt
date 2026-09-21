@@ -137,7 +137,7 @@ fun SettingsScreen(
         CrumbsButton(
             onClick = onDeleteAccountClick,
             text = "DELETE ACCOUNT",
-            style = ButtonStyle.Secondary,
+            style = ButtonStyle.Destructive,
             modifier = Modifier.testTag("settings-delete-account"),
         )
     }
@@ -171,7 +171,7 @@ fun SettingsScreen(
                     CrumbsButton(
                         onClick = { showConfirm = false },
                         text = "CANCEL",
-                        style = ButtonStyle.Secondary,
+                        style = ButtonStyle.Ghost,
                         modifier =
                             Modifier
                                 .weight(1f)

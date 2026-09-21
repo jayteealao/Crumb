@@ -37,5 +37,6 @@ val DarkColors =
         surface = Color(0xFF161616),
         ink = Color(0xFFFFFFFF),
         onSurfaceVariant = Color(0xFF9A9A9A),
+        error = Color(0xFFFF6B6B),
         offsetShadow = Color(0xFFFFFFFF),
     )

@@ -126,7 +126,7 @@ fun DeleteAccountScreen(
             CrumbsButton(
                 onClick = { showConfirm = true },
                 text = "DELETE ACCOUNT",
-                style = ButtonStyle.Primary,
+                style = ButtonStyle.Destructive,
                 modifier = Modifier.testTag("delete-account-open-dialog"),
             )
         }
@@ -164,7 +164,7 @@ fun DeleteAccountScreen(
                     CrumbsButton(
                         onClick = { showConfirm = false },
                         text = "CANCEL",
-                        style = ButtonStyle.Secondary,
+                        style = ButtonStyle.Ghost,
                         modifier =
                             Modifier
                                 .weight(1f)
@@ -177,7 +177,7 @@ fun DeleteAccountScreen(
                             onConfirmDelete()
                         },
                         text = "DELETE",
-                        style = ButtonStyle.Primary,
+                        style = ButtonStyle.Destructive,
                         modifier =
                             Modifier
                                 .weight(1f)
