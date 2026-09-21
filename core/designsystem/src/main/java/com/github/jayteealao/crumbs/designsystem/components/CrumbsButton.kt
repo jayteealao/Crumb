@@ -17,6 +17,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -32,7 +33,9 @@ import com.github.jayteealao.crumbs.designsystem.theme.LocalCrumbsTypography
 // Brutalist CrumbsButton — rebuilt on Box.clickable (M3 Button stripped).
 // Variants per handoff-components.jsx:558: Primary (accent bg) / Secondary
 // (surface bg) / Ghost (transparent + dashed ink border) / Destructive
-// (surface bg + error text + error border). Touch targets Small=44dp,
+// (surface bg + error text + error border). Disabled: the variant's own
+// colours at 50 % alpha with a grey (onSurfaceVariant) border, so the cue is
+// opacity + border, never colour alone. Touch targets Small=44dp,
 // Medium=56dp. Typography: displaySmall for Medium (CTA), labelLarge for
 // Small (inline). No Material ripple — own-built indication=null.
 //
@@ -75,7 +78,6 @@ fun CrumbsButton(
 
     val containerColor =
         when {
-            !enabled -> colors.surface
             style == CrumbsButtonVariant.Primary -> colors.accent
             style == CrumbsButtonVariant.Secondary -> colors.surface
             style == CrumbsButtonVariant.Ghost -> Color.Transparent
@@ -84,14 +86,14 @@ fun CrumbsButton(
         }
     val contentColor =
         when {
-            !enabled -> colors.onSurfaceVariant
             style == CrumbsButtonVariant.Primary -> colors.onAccent
             style == CrumbsButtonVariant.Destructive -> colors.error
             else -> colors.ink
         }
     val borderColor =
-        when (style) {
-            CrumbsButtonVariant.Destructive -> colors.error
+        when {
+            !enabled -> colors.onSurfaceVariant
+            style == CrumbsButtonVariant.Destructive -> colors.error
             else -> colors.ink
         }
     val labelStyle: TextStyle =
@@ -115,6 +117,7 @@ fun CrumbsButton(
     val buttonModifier =
         modifier
             .defaultMinSize(minHeight = minHeight)
+            .then(if (enabled) Modifier else Modifier.alpha(0.5f))
             .background(containerColor)
             .then(borderModifier)
             .clickable(
@@ -194,6 +197,14 @@ private fun PreviewButtonPrimaryMediumDark() {
 @Composable
 private fun PreviewButtonDisabledLight() {
     CrumbsTheme(darkTheme = false) {
+        CrumbsButton(onClick = {}, text = "Disabled", enabled = false)
+    }
+}
+
+@Preview(name = "Disabled Dark", showBackground = true)
+@Composable
+private fun PreviewButtonDisabledDark() {
+    CrumbsTheme(darkTheme = true) {
         CrumbsButton(onClick = {}, text = "Disabled", enabled = false)
     }
 }
