@@ -12,12 +12,19 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import com.dropbox.differ.SimpleImageComparator
 import com.github.jayteealao.crumbs.data.BannerState
+import com.github.jayteealao.crumbs.designsystem.components.BookmarkActionsOverlay
 import com.github.jayteealao.crumbs.designsystem.components.BottomNavTab
 import com.github.jayteealao.crumbs.designsystem.theme.CrumbsTheme
 import com.github.jayteealao.crumbs.designsystem.theme.LocalCrumbsColors
+import com.github.jayteealao.crumbs.models.Bookmark
 import com.github.jayteealao.crumbs.models.BookmarkSource
+import com.github.jayteealao.crumbs.models.ContentType
 import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.captureRoboImage
+import kotlinx.collections.immutable.persistentListOf
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -213,6 +220,67 @@ class HomeScreenTest {
             "Tapping banner-cta must invoke onBannerCta — this is the OAuth re-entry path",
             ctaFired,
         )
+    }
+
+    // Long-press overlay hoisted above the home chrome: with the overlay open, a tap on the
+    // top-bar search action, the filter cell, or a bottom tab must land on the scrim (dismiss)
+    // and never reach the control underneath. performClick injects a touch at the node's
+    // centre, so the scrim composed after the scaffold receives it. The overlay stays visible
+    // between clicks because the test never clears it; each click therefore lands on the scrim.
+    @Test
+    fun actionsOverlay_scrim_blocksTopBarFilterBarAndBottomNav() {
+        var searchActivated = false
+        var tabSelected: BottomNavTab? = null
+        var dismissed = 0
+        val bookmark =
+            Bookmark(
+                id = "t1",
+                source = BookmarkSource.Twitter,
+                author = "@tester",
+                title = "Overlay fixture",
+                previewText = "Overlay fixture",
+                contentType = ContentType.Text,
+                savedAt = Bookmark.UNKNOWN_TIME,
+                sourceUrl = "https://x.com/tester/status/1",
+            )
+        composeTestRule.setContent {
+            CrumbsTheme(darkTheme = false) {
+                HomeScreen(
+                    uiState = HomeUiState(selectedTab = BottomNavTab.ALL),
+                    onTabSelected = { tabSelected = it },
+                    onSearchQueryChange = {},
+                    onSearchActiveChange = { searchActivated = it },
+                    onChipToggled = {},
+                    onSortClick = {},
+                    onBannerCta = {},
+                    snackbarHostState = SnackbarHostState(),
+                    actionsOverlay = {
+                        BookmarkActionsOverlay(
+                            visible = true,
+                            bookmark = bookmark,
+                            currentTags = persistentListOf(),
+                            availableTags = persistentListOf(),
+                            onDismiss = { dismissed++ },
+                            onActionSelect = {},
+                            onTagsSave = {},
+                        )
+                    },
+                ) { _, _ -> }
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("top-bar-trailing-search").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("filter-bar-cell").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("nav-tab-reddit").performClick()
+        composeTestRule.waitForIdle()
+
+        assertFalse("A tap on the search action under the open overlay must not open search", searchActivated)
+        assertNull("A tap on a bottom tab under the open overlay must not switch the tab", tabSelected)
+        assertEquals("Each of the three taps must land on the scrim and dismiss", 3, dismissed)
+        composeTestRule.onNodeWithTag("filter-overlay").assertDoesNotExist()
     }
 
     @Test

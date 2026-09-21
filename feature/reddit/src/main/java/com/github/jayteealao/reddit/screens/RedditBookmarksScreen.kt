@@ -23,17 +23,14 @@ import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
-import com.github.jayteealao.crumbs.designsystem.components.BookmarkActionsOverlay
 import com.github.jayteealao.crumbs.designsystem.components.CrumbsBookmarkCard
 import com.github.jayteealao.crumbs.designsystem.components.EmptyState
 import com.github.jayteealao.crumbs.designsystem.components.LoadingCard
-import com.github.jayteealao.crumbs.designsystem.components.rememberLongPressState
 import com.github.jayteealao.crumbs.designsystem.theme.CrumbsTheme
 import com.github.jayteealao.crumbs.models.Bookmark
 import com.github.jayteealao.crumbs.models.BookmarkSource
 import com.github.jayteealao.crumbs.models.ContentType
 import com.github.jayteealao.reddit.models.RedditPostData
-import kotlinx.collections.immutable.toImmutableList
 import timber.log.Timber
 
 @androidx.compose.runtime.Immutable
@@ -176,11 +173,12 @@ fun RedditBookmarksScreen(
 
 /**
  * Navigation entry point for the Reddit tab inside [HomeScreen]. Injects [RedditViewModel],
- * collects paged saved-post data, and manages the long-press [BookmarkActionsOverlay] for open,
- * share, delete, and tag-edit actions.
+ * collects paged saved-post data, and reports long-presses to the host, which owns the shared
+ * actions overlay (open, share, delete, tag-edit) so its scrim covers the home chrome.
  *
  * @param navController Available for future navigation needs (currently unused by this route).
  * @param contentPadding Padding from the parent scaffold passed down to the lazy list.
+ * @param onLongPress Called with the [Bookmark] and screen-space anchor when a card is long-pressed.
  * @param redditAuthCode OAuth auth code forwarded from the deep-link intent, triggers token exchange.
  * @param redditViewModel Provides login state, paging data, and tag/delete operations.
  */
@@ -188,6 +186,7 @@ fun RedditBookmarksScreen(
 fun RedditBookmarksRoute(
     navController: NavController,
     contentPadding: PaddingValues,
+    onLongPress: (Bookmark, Offset) -> Unit,
     redditAuthCode: String? = "",
     redditViewModel: RedditViewModel = hiltViewModel(),
 ) {
@@ -195,9 +194,6 @@ fun RedditBookmarksRoute(
     val pagedPosts = redditViewModel.pagingFlowData().collectAsLazyPagingItems()
     val loggedIn by redditViewModel.isAccessTokenAvailable.collectAsStateWithLifecycle()
     val tagsMap by redditViewModel.tagsForTweet.collectAsStateWithLifecycle()
-    val allTags by redditViewModel.allTags.collectAsStateWithLifecycle()
-
-    val lps = rememberLongPressState()
 
     LaunchedEffect(loggedIn) {
         if (loggedIn) {
@@ -222,52 +218,11 @@ fun RedditBookmarksRoute(
             val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
             context.startActivity(intent)
         },
-        onLongPress = { bookmark, offset ->
-            lps.bookmark = bookmark
-            lps.anchor = offset
-        },
+        onLongPress = onLongPress,
         onLoadTags = { id -> redditViewModel.loadTagsForTweet(id) },
         onLoadTagsForIds = { ids -> redditViewModel.loadTagsForItems(ids) },
         onConnectClick = { context.startActivity(redditViewModel.authIntent()) },
         contentPadding = contentPadding,
-    )
-
-    val activeBookmark = lps.bookmark
-    BookmarkActionsOverlay(
-        visible = activeBookmark != null,
-        bookmark = activeBookmark,
-        currentTags = (tagsMap[activeBookmark?.id] ?: emptyList()).toImmutableList(),
-        availableTags = allTags.toImmutableList(),
-        onDismiss = { lps.dismiss() },
-        onActionSelect = { action ->
-            val b = activeBookmark ?: return@BookmarkActionsOverlay
-            when (action.id) {
-                "open" -> {
-                    Timber.d("Reddit long-press: OPEN")
-                    val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(b.sourceUrl))
-                    context.startActivity(intent)
-                }
-
-                "share" -> {
-                    Timber.d("Reddit long-press: SHARE")
-                    val shareIntent =
-                        Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, b.sourceUrl)
-                        }
-                    context.startActivity(Intent.createChooser(shareIntent, "Share post"))
-                }
-
-                "delete" -> {
-                    Timber.d("Reddit long-press: DELETE")
-                    redditViewModel.softDelete(b.id)
-                }
-            }
-        },
-        onTagsSave = { tags ->
-            val b = activeBookmark ?: return@BookmarkActionsOverlay
-            redditViewModel.saveTags(b.id, tags.toList())
-        },
     )
 }
 

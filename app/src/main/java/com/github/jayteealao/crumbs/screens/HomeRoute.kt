@@ -20,6 +20,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -33,7 +34,10 @@ import com.github.jayteealao.crumbs.data.SnackbarBus
 import com.github.jayteealao.crumbs.data.SnackbarEvent
 import com.github.jayteealao.crumbs.data.SyncErrorBus
 import com.github.jayteealao.crumbs.data.SyncErrorEvent
+import com.github.jayteealao.crumbs.designsystem.components.BookmarkActionsOverlay
 import com.github.jayteealao.crumbs.designsystem.components.BottomNavTab
+import com.github.jayteealao.crumbs.designsystem.components.rememberLongPressState
+import com.github.jayteealao.crumbs.models.Bookmark
 import com.github.jayteealao.crumbs.models.BookmarkSource
 import com.github.jayteealao.reddit.screens.RedditBookmarksRoute
 import com.github.jayteealao.reddit.screens.RedditViewModel
@@ -42,6 +46,7 @@ import com.github.jayteealao.twitter.screens.BookmarksViewModel
 import com.github.jayteealao.twitter.screens.LoginViewModel
 import com.github.jayteealao.twitter.screens.TwitterBookmarksRoute
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import timber.log.Timber
@@ -61,7 +66,8 @@ class HomeServicesViewModel
 
 /**
  * Navigation entry point for the home destination. Wires Hilt ViewModels to [HomeScreen] and
- * coordinates cross-tab concerns such as reconnect banners, snackbar feedback, and filter state.
+ * coordinates cross-tab concerns such as reconnect banners, snackbar feedback, filter state, and
+ * the long-press [BookmarkActionsOverlay] shared by the Twitter, Reddit, and All tabs.
  *
  * @param navController Used to navigate to Search, ConnectX, and OAuth redirect destinations.
  * @param twitterAuthCode OAuth authorization code forwarded from the deep-link intent, if present.
@@ -91,6 +97,9 @@ fun HomeRoute(
 
     val snackbarHostState = remember { SnackbarHostState() }
     val snackbarScope = rememberCoroutineScope()
+    // One long-press state for every tab: the three feed routes report the press and the
+    // overlay is composed once, above the home chrome, through HomeScreen's actionsOverlay slot.
+    val lps = rememberLongPressState()
 
     // POST_NOTIFICATIONS (API 33+) launcher. The outcome is best-effort: whether the
     // user grants or denies, the sync still runs — only the shade entry depends on it.
@@ -119,6 +128,9 @@ fun HomeRoute(
     // Loads asynchronously at VM init; the section appears on the next emission.
     val twitterAllTags by bookmarksViewModel.allTags.collectAsStateWithLifecycle()
     val redditAllTags by redditViewModel.allTags.collectAsStateWithLifecycle()
+    // Per-bookmark tags for the long-press overlay's CURRENT TAGS row, one map per source.
+    val twitterTagsMap by bookmarksViewModel.tagsForTweet.collectAsStateWithLifecycle()
+    val redditTagsMap by redditViewModel.tagsForTweet.collectAsStateWithLifecycle()
 
     // Reconnect banner reflects sync_status.linked from the server doc; takes
     // precedence over the legacy 401 banner because the new server-driven
@@ -374,7 +386,75 @@ fun HomeRoute(
         },
         snackbarHostState = snackbarHostState,
         allTags = activeAllTags,
+        actionsOverlay = {
+            val activeBookmark = lps.bookmark
+            val currentTags =
+                activeBookmark?.let { b ->
+                    when (b.source) {
+                        BookmarkSource.Twitter -> twitterTagsMap[b.id]
+                        BookmarkSource.Reddit -> redditTagsMap[b.id]
+                    }
+                } ?: emptyList()
+            BookmarkActionsOverlay(
+                visible = activeBookmark != null,
+                bookmark = activeBookmark,
+                currentTags = currentTags.toImmutableList(),
+                // The tab-routed tag set: Reddit's own on the Reddit tab, the Twitter set
+                // elsewhere, which is what each tab suggested before the overlay was shared.
+                availableTags = activeAllTags.toImmutableList(),
+                onDismiss = { lps.dismiss() },
+                onActionSelect = { action ->
+                    val b = activeBookmark ?: return@BookmarkActionsOverlay
+                    // Dismiss the overlay before running the action so it doesn't linger
+                    // on screen behind the launched intent / completed mutation.
+                    lps.dismiss()
+                    when (action.id) {
+                        "open" -> {
+                            Timber.d("Home long-press: OPEN")
+                            val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(b.sourceUrl))
+                            context.startActivity(intent)
+                        }
+
+                        "share" -> {
+                            Timber.d("Home long-press: SHARE")
+                            val shareIntent =
+                                Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, b.sourceUrl)
+                                }
+                            val chooserTitle =
+                                when (b.source) {
+                                    BookmarkSource.Twitter -> "Share tweet"
+                                    BookmarkSource.Reddit -> "Share post"
+                                }
+                            context.startActivity(Intent.createChooser(shareIntent, chooserTitle))
+                        }
+
+                        "delete" -> {
+                            Timber.d("Home long-press: DELETE")
+                            when (b.source) {
+                                BookmarkSource.Twitter -> bookmarksViewModel.softDelete(b.id)
+                                BookmarkSource.Reddit -> redditViewModel.softDelete(b.id)
+                            }
+                        }
+                    }
+                },
+                onTagsSave = { tags ->
+                    // Source-route the save so Reddit tags do not land in the Twitter
+                    // cross-ref (whose FK to tweetEntity would crash).
+                    val b = activeBookmark ?: return@BookmarkActionsOverlay
+                    when (b.source) {
+                        BookmarkSource.Twitter -> bookmarksViewModel.saveTags(b.id, tags.toList())
+                        BookmarkSource.Reddit -> redditViewModel.saveTags(b.id, tags.toList())
+                    }
+                },
+            )
+        },
     ) { tab, padding ->
+        val onLongPress: (Bookmark, Offset) -> Unit = { bookmark, offset ->
+            lps.bookmark = bookmark
+            lps.anchor = offset
+        }
         when (tab) {
             BottomNavTab.TWITTER -> {
                 TwitterBookmarksRoute(
@@ -383,6 +463,7 @@ fun HomeRoute(
                     twitterAuthCode = twitterAuthCode,
                     bookmarksViewModel = bookmarksViewModel,
                     loginViewModel = loginViewModel,
+                    onLongPress = onLongPress,
                 )
             }
 
@@ -391,6 +472,7 @@ fun HomeRoute(
                     navController = navController,
                     contentPadding = padding,
                     redditViewModel = redditViewModel,
+                    onLongPress = onLongPress,
                 )
             }
 
@@ -399,6 +481,7 @@ fun HomeRoute(
                     contentPadding = padding,
                     bookmarksViewModel = bookmarksViewModel,
                     redditViewModel = redditViewModel,
+                    onLongPress = onLongPress,
                 )
             }
 

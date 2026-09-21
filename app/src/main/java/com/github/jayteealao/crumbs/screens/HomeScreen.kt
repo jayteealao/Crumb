@@ -142,6 +142,8 @@ private fun rememberHomeFilterSections(allTags: List<String>): ImmutableList<Fil
  * @param onBannerCta Called when the user taps the reconnect CTA on the service-error banner.
  * @param snackbarHostState Shared [SnackbarHostState] used to show undo-delete and sync feedback.
  * @param allTags The active tab's tags, surfaced as a Tags section in the filter overlay; empty hides the section.
+ * @param actionsOverlay Slot for the long-press actions overlay. Composed after [HomeScaffold], as a
+ *   sibling, so its scrim covers the top bar, filter bar, and bottom nav; see the call site below.
  * @param tabContent Slot that renders the active tab content given the selected [BottomNavTab] and scaffold padding.
  */
 @Composable
@@ -155,6 +157,7 @@ fun HomeScreen(
     onBannerCta: () -> Unit,
     snackbarHostState: SnackbarHostState,
     allTags: List<String> = emptyList(),
+    actionsOverlay: @Composable () -> Unit = {},
     modifier: Modifier = Modifier,
     tabContent: @Composable (BottomNavTab, PaddingValues) -> Unit,
 ) {
@@ -218,6 +221,13 @@ fun HomeScreen(
         onChipToggled = onChipToggled,
         onDismiss = { showFilterOverlay = false },
     )
+
+    // Composed outside HomeScaffold for the same reason FilterOverlay is: the scaffold
+    // places its top bar and bottom bar above the content slot, so an overlay mounted
+    // inside a tab's content sits under the chrome and the bars keep receiving taps.
+    // As a later sibling in the destination Box, the overlay's scrim covers the whole
+    // screen and an outside tap only dismisses it.
+    actionsOverlay()
 }
 
 @Preview(name = "Home Twitter Light", showBackground = true)

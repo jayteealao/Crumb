@@ -1,7 +1,10 @@
 # Focused long-press popup verification — 4 actions visible + backdrop/back dismiss.
-# Popup renders via Compose Popup{} primitive (separate window) — uses text-based
-# selectors. Each action's downstream behavior (TAG opens dialog, OPEN launches
-# browser, SHARE opens chooser, DELETE shows snackbar) is exercised in happy_path.
+# The overlay is composed above the home chrome, outside the scaffold, so its scrim
+# also covers the top-bar search action, the filter bar and the bottom nav: an outside
+# tap on any of them only dismisses the overlay and never navigates or switches tab.
+# Uses text-based selectors for the action cells. Each action's downstream behavior
+# (TAG opens dialog, OPEN launches browser, SHARE opens chooser, DELETE shows snackbar)
+# is exercised in happy_path.
 appId: com.github.jayteealao.crumbs
 ---
 - launchApp:
@@ -37,7 +40,35 @@ appId: com.github.jayteealao.crumbs
 - assertVisible: "SHARE"
 - assertVisible: "DELETE"
 
+# --- An outside tap on the search action dismisses without opening Search ---
+- tapOn:
+    id: "top-bar-trailing-search"
+- assertNotVisible: "DELETE"
+- assertVisible:
+    id: "home-screen"
+- assertNotVisible:
+    id: "search-screen"
+
+# --- An outside tap on a bottom tab dismisses without switching the tab ---
+- longPressOn:
+    id: "bookmark-card"
+    index: 0
+- extendedWaitUntil:
+    visible: "DELETE"
+    timeout: 3000
+- tapOn:
+    id: "nav-tab-twitter"
+- assertNotVisible: "DELETE"
+- assertVisible:
+    id: "all-bookmarks-feed"
+
 # --- Back dismisses the popup ---
+- longPressOn:
+    id: "bookmark-card"
+    index: 0
+- extendedWaitUntil:
+    visible: "OPEN"
+    timeout: 3000
 - back
 - assertNotVisible: "OPEN"
 - assertNotVisible: "SHARE"

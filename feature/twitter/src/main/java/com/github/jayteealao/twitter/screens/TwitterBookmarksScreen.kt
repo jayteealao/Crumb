@@ -36,19 +36,16 @@ import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
-import com.github.jayteealao.crumbs.designsystem.components.BookmarkActionsOverlay
 import com.github.jayteealao.crumbs.designsystem.components.CrumbsBookmarkCard
 import com.github.jayteealao.crumbs.designsystem.components.CrumbsButton
 import com.github.jayteealao.crumbs.designsystem.components.CrumbsImageViewer
 import com.github.jayteealao.crumbs.designsystem.components.CrumbsVideoViewer
 import com.github.jayteealao.crumbs.designsystem.components.EmptyState
 import com.github.jayteealao.crumbs.designsystem.components.LoadingCard
-import com.github.jayteealao.crumbs.designsystem.components.rememberLongPressState
 import com.github.jayteealao.crumbs.designsystem.theme.CrumbsTheme
 import com.github.jayteealao.crumbs.models.Bookmark
 import com.github.jayteealao.crumbs.models.ContentType
 import com.github.jayteealao.twitter.models.TweetData
-import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.flow.distinctUntilChanged
 import timber.log.Timber
 import com.github.jayteealao.twitter.data.toBookmark as toBookmarkImpl
@@ -315,15 +312,18 @@ private data class ImageViewerTarget(
     val index: Int,
 )
 
-// Route — owns Hilt ViewModel injection, paging, popup state, tag editor.
+// Route — owns Hilt ViewModel injection, paging, and the inline-video plumbing. The
+// long-press actions overlay is owned by the home host, which composes it above the
+// scaffold chrome; this route only reports the press through [onLongPress].
 
 /**
  * Navigation entry point for the Twitter tab inside [HomeScreen]. Injects ViewModels, collects
- * paged bookmark data, and manages the long-press [BookmarkActionsOverlay] for open, share,
- * delete, and tag-edit actions.
+ * paged bookmark data, and reports long-presses to the host, which owns the shared actions
+ * overlay (open, share, delete, tag-edit) so its scrim covers the home chrome.
  *
  * @param navController Used to navigate to the ConnectX destination from the logged-out empty state.
  * @param contentPadding Padding from the parent scaffold passed down to the lazy list.
+ * @param onLongPress Called with the [Bookmark] and screen-space anchor when a card is long-pressed.
  * @param twitterAuthCode OAuth auth code forwarded from the deep-link intent, if present.
  * @param bookmarksViewModel Provides paging data, sync status, and tag/delete operations.
  * @param loginViewModel Provides legacy access-token state (kept for parity with the Reddit path).
@@ -332,6 +332,7 @@ private data class ImageViewerTarget(
 fun TwitterBookmarksRoute(
     navController: NavController,
     contentPadding: PaddingValues,
+    onLongPress: (Bookmark, Offset) -> Unit,
     twitterAuthCode: String? = "",
     bookmarksViewModel: BookmarksViewModel = hiltViewModel(),
     loginViewModel: LoginViewModel = hiltViewModel(),
@@ -345,10 +346,7 @@ fun TwitterBookmarksRoute(
     val syncStatus by bookmarksViewModel.syncStatus.collectAsStateWithLifecycle()
     val loggedIn = syncStatus?.linked == true
     val tagsMap by bookmarksViewModel.tagsForTweet.collectAsStateWithLifecycle()
-    val allTags by bookmarksViewModel.allTags.collectAsStateWithLifecycle()
     val isRefreshing by bookmarksViewModel.isRefreshing.collectAsStateWithLifecycle()
-
-    val lps = rememberLongPressState()
 
     // Inline-video plumbing. The list state is hoisted so the active video can be detached
     // when it scrolls out of view; the shared player is read straight off the VM (it is
@@ -402,10 +400,7 @@ fun TwitterBookmarksRoute(
             val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
             context.startActivity(intent)
         },
-        onLongPress = { bookmark, offset ->
-            lps.bookmark = bookmark
-            lps.anchor = offset
-        },
+        onLongPress = onLongPress,
         onLoadTags = { id -> bookmarksViewModel.loadTagsForTweet(id) },
         onLoadTagsForIds = { ids -> bookmarksViewModel.loadTagsForItems(ids) },
         onRefresh = { bookmarksViewModel.refresh() },
@@ -447,44 +442,6 @@ fun TwitterBookmarksRoute(
         onVideoViewerDismiss = { bookmarksViewModel.closeVideoViewer() },
         lazyListState = lazyListState,
         contentPadding = contentPadding,
-    )
-
-    val activeBookmark = lps.bookmark
-    BookmarkActionsOverlay(
-        visible = activeBookmark != null,
-        bookmark = activeBookmark,
-        currentTags = (tagsMap[activeBookmark?.id] ?: emptyList()).toImmutableList(),
-        availableTags = allTags.toImmutableList(),
-        onDismiss = { lps.dismiss() },
-        onActionSelect = { action ->
-            val b = activeBookmark ?: return@BookmarkActionsOverlay
-            when (action.id) {
-                "open" -> {
-                    Timber.d("Twitter long-press: OPEN")
-                    val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(b.sourceUrl))
-                    context.startActivity(intent)
-                }
-
-                "share" -> {
-                    Timber.d("Twitter long-press: SHARE")
-                    val shareIntent =
-                        Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, b.sourceUrl)
-                        }
-                    context.startActivity(Intent.createChooser(shareIntent, "Share tweet"))
-                }
-
-                "delete" -> {
-                    Timber.d("Twitter long-press: DELETE")
-                    bookmarksViewModel.softDelete(b.id)
-                }
-            }
-        },
-        onTagsSave = { tags ->
-            val b = activeBookmark ?: return@BookmarkActionsOverlay
-            bookmarksViewModel.saveTags(b.id, tags.toList())
-        },
     )
 }
 
