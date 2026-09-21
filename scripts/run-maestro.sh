@@ -54,7 +54,8 @@ maestro test \
     maestro/happy_path.yaml \
     maestro/long_press.yaml \
     maestro/filter_overlay.yaml \
-    maestro/sync_error.yaml
+    maestro/sync_error.yaml \
+    maestro/thread_flag.yaml
 MAESTRO_EXIT=$?
 set -e
 

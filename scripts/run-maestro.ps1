@@ -45,6 +45,7 @@ $flows = @(
     "maestro\sync_error.yaml",
     "maestro\search_screen.yaml",
     "maestro\thread_detail.yaml",
+    "maestro\thread_flag.yaml",
     "maestro\incremental_sync_visibility.yaml",
     "maestro\incremental_sync_resume.yaml"
 )

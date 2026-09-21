@@ -1,0 +1,67 @@
+# Thread flag — a Twitter card that shares its conversation with another bookmarked
+# tweet carries the "↳ + N MORE" continuation block, and the THREAD type chip narrows
+# the feed to cards that carry it.
+#
+# NOTE: Twitter cards render only on a linked X session (the sync_status.linked gate),
+# so this flow is a device-fidelity gate: run it on the owner's phone read-only (no
+# debug_action, no seed, no wipe) or on the AVD after sign_in_google.yaml. It never
+# seeds. The counts are real data, so no "NNN SAVED" or "+ N MORE" literal is asserted
+# here — the exact texts are pinned by TweetDaoThreadCountTest and CardComponentsTest.
+appId: com.github.jayteealao.crumbs
+---
+- launchApp
+- runFlow:
+    when:
+      visible:
+        id: "login-screen"
+    commands:
+      - tapOn:
+          id: "login-skip-auth"
+- extendedWaitUntil:
+    visible:
+      id: "home-screen"
+    timeout: 10000
+
+- tapOn:
+    id: "nav-tab-twitter"
+- extendedWaitUntil:
+    visible:
+      id: "twitter-bookmarks-feed"
+    timeout: 15000
+
+# --- Narrow to THREAD via the filter overlay ---
+- tapOn:
+    id: "filter-bar-cell"
+- extendedWaitUntil:
+    visible:
+      id: "filter-overlay"
+    timeout: 3000
+- tapOn:
+    id: "filter-overlay-chip-thread"
+- tapOn:
+    id: "filter-overlay-apply"
+- assertNotVisible:
+    id: "filter-overlay"
+
+# --- Every card under THREAD carries the continuation block ---
+- extendedWaitUntil:
+    visible:
+      id: "card-thread-more"
+    timeout: 5000
+- assertVisible:
+    id: "card-thread-more"
+    index: 1
+
+# --- Clear back to ALL ---
+- tapOn:
+    id: "filter-bar-cell"
+- extendedWaitUntil:
+    visible:
+      id: "filter-overlay"
+    timeout: 3000
+- tapOn:
+    id: "filter-overlay-chip-all"
+- tapOn:
+    id: "filter-overlay-apply"
+- assertNotVisible:
+    id: "filter-overlay"
