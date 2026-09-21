@@ -12,23 +12,18 @@ import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
 import androidx.navigation.NavController
@@ -46,7 +41,6 @@ import com.github.jayteealao.crumbs.designsystem.theme.CrumbsTheme
 import com.github.jayteealao.crumbs.models.Bookmark
 import com.github.jayteealao.crumbs.models.ContentType
 import com.github.jayteealao.twitter.models.TweetData
-import kotlinx.coroutines.flow.distinctUntilChanged
 import timber.log.Timber
 import com.github.jayteealao.twitter.data.toBookmark as toBookmarkImpl
 
@@ -355,29 +349,9 @@ fun TwitterBookmarksRoute(
     val activeVideoId by bookmarksViewModel.activeVideoId.collectAsStateWithLifecycle()
     val videoViewerOpen by bookmarksViewModel.videoViewerOpen.collectAsStateWithLifecycle()
 
-    // Background/foreground → pause/resume the shared player on ON_PAUSE/ON_RESUME.
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
-        val observer =
-            LifecycleEventObserver { _, event ->
-                when (event) {
-                    Lifecycle.Event.ON_PAUSE -> bookmarksViewModel.onAppPaused()
-                    Lifecycle.Event.ON_RESUME -> bookmarksViewModel.onAppResumed()
-                    else -> Unit
-                }
-            }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    // When the active video scrolls out of view, detach the surface + stop playback so the
-    // feed never keeps an off-screen player alive (the single-player memory invariant).
-    LaunchedEffect(activeVideoId) {
-        val id = activeVideoId ?: return@LaunchedEffect
-        snapshotFlow { lazyListState.layoutInfo.visibleItemsInfo.any { it.key == id } }
-            .distinctUntilChanged()
-            .collect { visible -> if (!visible) bookmarksViewModel.clearActiveVideo() }
-    }
+    // Pause/resume with the app and detach the player when its row scrolls away; shared
+    // with the All tab's Twitter section, which binds the same player.
+    FeedVideoEffects(viewModel = bookmarksViewModel, lazyListState = lazyListState, activeVideoId = activeVideoId)
 
     // Server-side polling owns initial fetch (dailyPoll / triggerPoll fan-out
     // from oauthCallback). The local Firestore one-shot read in Repository.init

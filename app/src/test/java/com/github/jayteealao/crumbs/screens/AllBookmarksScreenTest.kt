@@ -1,14 +1,27 @@
 package com.github.jayteealao.crumbs.screens
 
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.paging.PagingData
+import androidx.paging.compose.collectAsLazyPagingItems
 import com.dropbox.differ.SimpleImageComparator
 import com.github.jayteealao.crumbs.designsystem.theme.CrumbsTheme
+import com.github.jayteealao.crumbs.models.Bookmark
+import com.github.jayteealao.twitter.models.TweetData
+import com.github.jayteealao.twitter.models.TweetEntity
+import com.github.jayteealao.twitter.models.TweetMediaEntity
+import com.github.jayteealao.twitter.models.TweetPublicMetrics
+import com.github.jayteealao.twitter.models.TwitterUserEntity
 import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.captureRoboImage
+import kotlinx.coroutines.flow.flowOf
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -97,5 +110,125 @@ class AllBookmarksScreenTest {
         }
         composeTestRule.onNodeWithTag("empty-state-cta").performClick()
         assertTrue(fired)
+    }
+
+    // -----------------------------------------------------------------------
+    // Populated Twitter section — index parity and media wiring with the Twitter tab.
+    // The fixture is a video tweet with a poster and no synced stream variants (the
+    // legacy shape), rowid 247, rendered through PagingData.from on the real
+    // collectAsLazyPagingItems path.
+    // -----------------------------------------------------------------------
+
+    private fun tweetEntity(id: String) =
+        TweetEntity(
+            id = id,
+            text = "Tweet text for $id",
+            createdAt = "2024-01-01T00:00:00.000Z",
+            authorId = "user1",
+            conversationId = "",
+            inReplyToUserId = null,
+            lang = "en",
+            referenced = false,
+            order = 0,
+            pendingDelete = false,
+        )
+
+    private fun userEntity() =
+        TwitterUserEntity(
+            id = "user1",
+            name = "Test User",
+            username = "testuser",
+            profileImageUrl = null,
+            verified = false,
+            verifiedType = null,
+            description = null,
+            mentionedIn = null,
+        )
+
+    private fun legacyVideoTweet(id: String) =
+        TweetData(
+            tweet = tweetEntity(id),
+            user = userEntity(),
+            publicMetrics =
+                TweetPublicMetrics(
+                    retweetCount = 0,
+                    replyCount = 0,
+                    likeCount = 0,
+                    quoteCount = 0,
+                    viewCount = 0,
+                    tweetId = id,
+                ),
+            media =
+                listOf(
+                    TweetMediaEntity(
+                        mediaKey = "m1",
+                        type = "video",
+                        url = null,
+                        durationMs = 0,
+                        height = 720,
+                        width = 1280,
+                        previewImageUrl = "https://example.invalid/poster.jpg",
+                        altText = null,
+                        tweetId = id,
+                        videoVariants = null,
+                    ),
+                ),
+            includes = emptyList(),
+            tweetTextAnnotation = emptyList(),
+            dbRowId = 247,
+        )
+
+    private fun setPopulatedTwitterSection(
+        onVideoExpand: (Bookmark) -> Unit = {},
+        onRequestMediaRefetch: (String) -> Unit = {},
+    ) {
+        composeTestRule.setContent {
+            CrumbsTheme(darkTheme = false) {
+                AllBookmarksScreen(
+                    uiState = AllBookmarksUiState(twitterConnected = true),
+                    twitterItems = flowOf(PagingData.from(listOf(legacyVideoTweet("video-1")))).collectAsLazyPagingItems(),
+                    redditItems = null,
+                    onCardClick = {},
+                    onLongPress = { _, _ -> },
+                    onConnectAccountClick = {},
+                    onLoadTags = {},
+                    onLoadTwitterTags = {},
+                    onLoadRedditTags = {},
+                    onVideoExpand = onVideoExpand,
+                    onRequestMediaRefetch = onRequestMediaRefetch,
+                )
+            }
+        }
+        composeTestRule.waitUntil(5_000) {
+            composeTestRule.onAllNodesWithTag("bookmark-card").fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    @Test
+    fun twitterRow_indexStrip_showsDbNumber() {
+        setPopulatedTwitterSection()
+        // The index cell shows the rowid the feed query surfaces, as on the Twitter tab,
+        // instead of the card's default 000.
+        composeTestRule.onNodeWithText("247").assertIsDisplayed()
+    }
+
+    @Test
+    fun twitterRow_videoExpand_reportsBookmark() {
+        var expanded: Bookmark? = null
+        setPopulatedTwitterSection(onVideoExpand = { expanded = it })
+        composeTestRule.waitUntil(5_000) {
+            composeTestRule.onAllNodesWithTag("bookmark-card-video-expand").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("bookmark-card-video-expand").performClick()
+        assertEquals("video-1", expanded?.id)
+    }
+
+    @Test
+    fun twitterRow_legacyVideo_requestsMediaRefetch() {
+        val refetched = mutableListOf<String>()
+        setPopulatedTwitterSection(onRequestMediaRefetch = { refetched.add(it) })
+        composeTestRule.waitForIdle()
+        // No synced variants on the fixture, so the legacy re-fetch effect fires exactly once.
+        assertEquals(listOf("video-1"), refetched)
     }
 }

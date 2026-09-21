@@ -1,0 +1,89 @@
+# All-tab index parity + inline video — seed the debug corpus (incl. a video + an
+# animated_gif VIDEO tweet), then check that the All tab's Twitter section behaves like
+# the Twitter tab: the first Twitter card shows the same index number on both tabs (no
+# 000 placeholder on All), the poster + play badge render, tapping plays inline with the
+# brutalist controls, the expand affordance opens the full-screen viewer, and System Back
+# returns to the All feed. The last block checks that switching tab clears the active
+# video (the new tab's first frame has no visible rows, so the scroll-away effect fires).
+#
+# NOTE: like video.yaml, this flow runs on the seeded emulator only (wipe: true) and is
+# not in scripts/run-maestro.ps1's fixed list; run it by name with `maestro test`.
+appId: com.github.jayteealao.crumbs
+---
+- launchApp:
+    arguments:
+      debug_action: "seed"
+      wipe: true
+- runFlow:
+    when:
+      visible:
+        id: "login-screen"
+    commands:
+      - tapOn:
+          id: "login-skip-auth"
+- extendedWaitUntil:
+    visible:
+      id: "home-screen"
+    timeout: 10000
+
+# --- Index parity: the first Twitter card's number is the same on the All tab ---
+- tapOn:
+    id: "nav-tab-twitter"
+- extendedWaitUntil:
+    visible:
+      id: "index-strip-index"
+    timeout: 5000
+- copyTextFrom:
+    id: "index-strip-index"
+    index: 0
+- tapOn:
+    id: "nav-tab-all"
+- extendedWaitUntil:
+    visible:
+      id: "all-bookmarks-feed"
+    timeout: 5000
+- assertVisible: "${maestro.copiedText}"
+- assertNotVisible: "000"
+
+# --- Inline player on All: poster + play badge present, tap plays with controls ---
+- scrollUntilVisible:
+    element:
+      id: "bookmark-card-video"
+    direction: DOWN
+- assertVisible:
+    id: "bookmark-card-video-play"
+- tapOn:
+    id: "bookmark-card-video-play"
+- extendedWaitUntil:
+    visible:
+      id: "bookmark-card-video-controls"
+    timeout: 5000
+
+# --- Expand to the full-screen viewer, then dismiss with Back onto the All feed ---
+- tapOn:
+    id: "bookmark-card-video-expand"
+- extendedWaitUntil:
+    visible:
+      id: "video-viewer-screen"
+    timeout: 5000
+- pressKey: Back
+- extendedWaitUntil:
+    visible:
+      id: "all-bookmarks-screen"
+    timeout: 5000
+
+# --- A tab switch clears the active video ---
+# Closing the viewer keeps the card active, so the inline controls rebind (no play badge
+# to tap); switching tab must then drop them.
+- extendedWaitUntil:
+    visible:
+      id: "bookmark-card-video-controls"
+    timeout: 5000
+- tapOn:
+    id: "nav-tab-twitter"
+- extendedWaitUntil:
+    visible:
+      id: "twitter-bookmarks-feed"
+    timeout: 5000
+- assertNotVisible:
+    id: "bookmark-card-video-controls"
