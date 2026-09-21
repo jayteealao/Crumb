@@ -32,7 +32,13 @@ import com.github.jayteealao.crumbs.designsystem.theme.LocalCrumbsColors
 //     slot, and the feed list scrolls under this Column, so without the paint
 //     scrolled cards showed through the strip. The system bar itself stays
 //     transparent (enableEdgeToEdge at the Activity is unchanged).
-//   - navigationBar inset consumed once at the bottomBar Box
+//   - navigationBar inset consumed once at the bottomBar Box. The Box paints the
+//     paper background BEFORE it pads for the inset, for the same reason the
+//     topBar Column does: the feed list scrolls under the bottom bar, so without
+//     the paint scrolled cards showed through the strip behind the system
+//     navigation buttons. fillMaxWidth() is required: screens that pass an empty
+//     bottomBar leave the Box with no child, and Scaffold measures the bar slot
+//     with minWidth = 0, so an unsized Box would paint a zero-width strip.
 //   - filterBar slot (optional) composed below topBar in the same Column
 //
 // This shell composes the slots directly rather than wrapping a generic
@@ -80,6 +86,8 @@ fun HomeScaffold(
         bottomBar = {
             Box(
                 Modifier
+                    .fillMaxWidth()
+                    .background(colors.background)
                     .navigationBarsPadding()
                     .testTag("home-scaffold-bottombar"),
             ) {
