@@ -26,6 +26,15 @@ interface TwitterSyncEnqueuer {
     fun enqueueRefresh()
 
     /**
+     * Completeness-reconciliation refill: REPLACES any running/queued worker and asks the
+     * fresh one to REWIND the persisted cursor (re-enumerate from scratch). The rewind is
+     * carried on the request rather than written by the caller so an in-flight worker that
+     * read the old cursor cannot commit over it. Foreground-promoted like the cold start —
+     * a full re-enumeration is the same long drain.
+     */
+    fun enqueueReconcile()
+
+    /**
      * Emits true while the unique-by-uid worker is `ENQUEUED` or `RUNNING`,
      * false otherwise (including when no work has ever been enqueued or when
      * the user is signed out). Powers `Repository.isRefreshing` so the UI

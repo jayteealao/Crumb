@@ -24,6 +24,46 @@ import com.github.jayteealao.twitter.models.TweetTextEntityAnnotation
 import com.github.jayteealao.twitter.models.TwitterUserEntity
 import kotlinx.coroutines.flow.Flow
 
+/**
+ * The `:type` filter predicate shared — byte-for-byte, by construction — by every feed
+ * query and its count twin ([TweetDao.getTweetsTombstoneAware] / [TweetDao.countTombstoneAware],
+ * [TweetDao.getTweetsByTagsTombstoneAware] / [TweetDao.countByTagsTombstoneAware]). Room folds
+ * `const val` templates at compile time, so a content-type rule changes in exactly one place and
+ * the SAVED header can never disagree with the rendered list. Expects the tweet alias `t`.
+ */
+private const val TYPE_PREDICATE = """
+            :type = 'ALL'
+            OR (:type = 'IMAGE'   AND EXISTS (SELECT 1 FROM tweetMedia m WHERE m.tweet_id = t.id AND m.type = 'photo'))
+            OR (:type = 'VIDEO'   AND EXISTS (SELECT 1 FROM tweetMedia m WHERE m.tweet_id = t.id AND m.type IN ('video','animated_gif')))
+            OR (:type = 'ARTICLE' AND EXISTS (SELECT 1 FROM tweetTextEntityAnnotation a
+                  WHERE a.tweet_id = t.id AND a.type = 'urls' AND a.expanded_url IS NOT NULL
+                    AND a.expanded_url NOT LIKE '%twitter.com%' AND a.expanded_url NOT LIKE '%x.com%'))
+            OR (:type = 'THREAD'  AND (t.conversation_id <> t.id
+                  OR EXISTS (SELECT 1 FROM tweetEntity s WHERE s.conversation_id = t.conversation_id AND s.id <> t.id AND s.referenced = 0)))
+            OR (:type = 'TEXT'    AND NOT EXISTS (SELECT 1 FROM tweetMedia m WHERE m.tweet_id = t.id)
+                  AND NOT EXISTS (SELECT 1 FROM tweetTextEntityAnnotation a WHERE a.tweet_id = t.id AND a.type = 'urls'
+                    AND a.expanded_url IS NOT NULL AND a.expanded_url NOT LIKE '%twitter.com%' AND a.expanded_url NOT LIKE '%x.com%'))
+"""
+
+/**
+ * `thread_count` projection every `TweetData` query carries: the number of bookmarked
+ * (`referenced = 0`) tweets in the row's conversation, the row itself included. Its sibling
+ * rule is the THREAD branch of [TYPE_PREDICATE] plus `t.conversation_id <> ''` (see
+ * [TweetDao.getTweetsTombstoneAware]). Expects the tweet alias `t`.
+ */
+private const val THREAD_COUNT_PROJECTION =
+    "1 + (SELECT COUNT(*) FROM tweetEntity s WHERE s.conversation_id = t.conversation_id AND s.id <> t.id AND s.referenced = 0 AND t.conversation_id <> '') AS thread_count"
+
+/**
+ * Feed recency order: `retrieved_at DESC` (server first-seen; NULL legacy rows last), then
+ * `created_at` normalised to epoch millis so the ISO-8601 v2 rows sort by time and the
+ * legacy v1.1-format rows (`Wed Sep 16 ...`) collapse to the end of their group.
+ */
+private const val FEED_ORDER_BY = """t.retrieved_at DESC,
+                 CAST(CASE WHEN t.created_at GLOB '????-??-??T*'
+                           THEN STRFTIME('%s', t.created_at) * 1000
+                           ELSE 0 END AS INTEGER) DESC"""
+
 @Dao
 interface TweetDao {
     @Insert
@@ -84,6 +124,18 @@ interface TweetDao {
     fun upsertTweetMedia(media: List<TweetMediaEntity>)
 
     /**
+     * Referenced→bookmarked promotion. [insertTweetEntities] is IGNORE-on-conflict, so when a
+     * tweet first landed as someone else's quoted body (`referenced = 1`) and the user later
+     * bookmarks it, the bookmark's `referenced = 0` row is IGNOREd and the tweet never appears
+     * in the feed, count, search or thread queries (all filter `referenced = 0`) — and, because
+     * [getAllTweetIds] only returns bookmarked ids, it is re-fetched and re-IGNOREd on every
+     * sync. This explicit flip is the promotion path; it never demotes (a bookmark that is also
+     * quoted elsewhere stays a bookmark). Returns the number of rows changed (0 or 1).
+     */
+    @Query("UPDATE tweetEntity SET referenced = 0 WHERE id = :id AND referenced = 1")
+    fun promoteReferencedToBookmark(id: String): Int
+
+    /**
      * Atomic write of the full tweet aggregate. Wraps the multi-entity insert and
      * the optional pollIds insert in one SQLite transaction so Paging3's
      * InvalidationTracker emits exactly one invalidation and never observes a
@@ -115,6 +167,9 @@ interface TweetDao {
             tweetTextEntity,
             mediaKeys,
         )
+        // Referenced→bookmarked promotion (see [promoteReferencedToBookmark]): the IGNORE
+        // insert above is a no-op when the row already exists as a quoted body.
+        if (!tweet.referenced) promoteReferencedToBookmark(tweet.id)
         // Re-sync self-heal: the IGNORE-on-conflict insert above leaves an existing media
         // row's tweet_id untouched, so upsert the media set to land the corrected FK in
         // place (same @Transaction → Paging's InvalidationTracker still fires once).
@@ -148,19 +203,6 @@ interface TweetDao {
         }
     }
 
-    @Transaction
-    @Query(
-        """
-        SELECT t.rowid AS db_rowid,
-               1 + (SELECT COUNT(*) FROM tweetEntity s WHERE s.conversation_id = t.conversation_id AND s.id <> t.id AND s.referenced = 0 AND t.conversation_id <> '') AS thread_count,
-               t.*
-        FROM tweetEntity t
-        WHERE t.referenced = 0
-        ORDER BY t.retrieved_at DESC, t.created_at DESC
-        """,
-    )
-    fun getTweets(): PagingSource<Int, TweetData>
-
     /**
      * Every `TweetData` query projects `thread_count`: the number of bookmarked
      * (`referenced = 0`) tweets in the row's conversation, the row itself included.
@@ -175,29 +217,14 @@ interface TweetDao {
     @Query(
         """
         SELECT t.rowid AS db_rowid,
-               1 + (SELECT COUNT(*) FROM tweetEntity s WHERE s.conversation_id = t.conversation_id AND s.id <> t.id AND s.referenced = 0 AND t.conversation_id <> '') AS thread_count,
+               $THREAD_COUNT_PROJECTION,
                t.*
         FROM tweetEntity t
         LEFT JOIN deleted_bookmarks d ON t.id = d.bookmarkId AND d.source = 'twitter'
         WHERE t.referenced = 0
           AND d.bookmarkId IS NULL
-          AND (
-            :type = 'ALL'
-            OR (:type = 'IMAGE'   AND EXISTS (SELECT 1 FROM tweetMedia m WHERE m.tweet_id = t.id AND m.type = 'photo'))
-            OR (:type = 'VIDEO'   AND EXISTS (SELECT 1 FROM tweetMedia m WHERE m.tweet_id = t.id AND m.type IN ('video','animated_gif')))
-            OR (:type = 'ARTICLE' AND EXISTS (SELECT 1 FROM tweetTextEntityAnnotation a
-                  WHERE a.tweet_id = t.id AND a.type = 'urls' AND a.expanded_url IS NOT NULL
-                    AND a.expanded_url NOT LIKE '%twitter.com%' AND a.expanded_url NOT LIKE '%x.com%'))
-            OR (:type = 'THREAD'  AND (t.conversation_id <> t.id
-                  OR EXISTS (SELECT 1 FROM tweetEntity s WHERE s.conversation_id = t.conversation_id AND s.id <> t.id AND s.referenced = 0)))
-            OR (:type = 'TEXT'    AND NOT EXISTS (SELECT 1 FROM tweetMedia m WHERE m.tweet_id = t.id)
-                  AND NOT EXISTS (SELECT 1 FROM tweetTextEntityAnnotation a WHERE a.tweet_id = t.id AND a.type = 'urls'
-                    AND a.expanded_url IS NOT NULL AND a.expanded_url NOT LIKE '%twitter.com%' AND a.expanded_url NOT LIKE '%x.com%'))
-          )
-        ORDER BY t.retrieved_at DESC,
-                 CAST(CASE WHEN t.created_at GLOB '????-??-??T*'
-                           THEN STRFTIME('%s', t.created_at) * 1000
-                           ELSE 0 END AS INTEGER) DESC
+          AND ($TYPE_PREDICATE)
+        ORDER BY $FEED_ORDER_BY
     """,
     )
     fun getTweetsTombstoneAware(type: String): PagingSource<Int, TweetData>
@@ -206,7 +233,7 @@ interface TweetDao {
     @Query(
         """
         SELECT t.rowid AS db_rowid,
-               1 + (SELECT COUNT(*) FROM tweetEntity s WHERE s.conversation_id = t.conversation_id AND s.id <> t.id AND s.referenced = 0 AND t.conversation_id <> '') AS thread_count,
+               $THREAD_COUNT_PROJECTION,
                t.*
         FROM tweetEntity t
         LEFT JOIN deleted_bookmarks d ON t.id = d.bookmarkId AND d.source = 'twitter'
@@ -214,24 +241,9 @@ interface TweetDao {
         WHERE t.referenced = 0
           AND d.bookmarkId IS NULL
           AND tt.tagName IN (:tagNames)
-          AND (
-            :type = 'ALL'
-            OR (:type = 'IMAGE'   AND EXISTS (SELECT 1 FROM tweetMedia m WHERE m.tweet_id = t.id AND m.type = 'photo'))
-            OR (:type = 'VIDEO'   AND EXISTS (SELECT 1 FROM tweetMedia m WHERE m.tweet_id = t.id AND m.type IN ('video','animated_gif')))
-            OR (:type = 'ARTICLE' AND EXISTS (SELECT 1 FROM tweetTextEntityAnnotation a
-                  WHERE a.tweet_id = t.id AND a.type = 'urls' AND a.expanded_url IS NOT NULL
-                    AND a.expanded_url NOT LIKE '%twitter.com%' AND a.expanded_url NOT LIKE '%x.com%'))
-            OR (:type = 'THREAD'  AND (t.conversation_id <> t.id
-                  OR EXISTS (SELECT 1 FROM tweetEntity s WHERE s.conversation_id = t.conversation_id AND s.id <> t.id AND s.referenced = 0)))
-            OR (:type = 'TEXT'    AND NOT EXISTS (SELECT 1 FROM tweetMedia m WHERE m.tweet_id = t.id)
-                  AND NOT EXISTS (SELECT 1 FROM tweetTextEntityAnnotation a WHERE a.tweet_id = t.id AND a.type = 'urls'
-                    AND a.expanded_url IS NOT NULL AND a.expanded_url NOT LIKE '%twitter.com%' AND a.expanded_url NOT LIKE '%x.com%'))
-          )
+          AND ($TYPE_PREDICATE)
         GROUP BY t.id
-        ORDER BY t.retrieved_at DESC,
-                 CAST(CASE WHEN t.created_at GLOB '????-??-??T*'
-                           THEN STRFTIME('%s', t.created_at) * 1000
-                           ELSE 0 END AS INTEGER) DESC
+        ORDER BY $FEED_ORDER_BY
     """,
     )
     fun getTweetsByTagsTombstoneAware(
@@ -251,28 +263,15 @@ interface TweetDao {
         LEFT JOIN deleted_bookmarks d ON t.id = d.bookmarkId AND d.source = 'twitter'
         WHERE t.referenced = 0
           AND d.bookmarkId IS NULL
-          AND (
-            :type = 'ALL'
-            OR (:type = 'IMAGE'   AND EXISTS (SELECT 1 FROM tweetMedia m WHERE m.tweet_id = t.id AND m.type = 'photo'))
-            OR (:type = 'VIDEO'   AND EXISTS (SELECT 1 FROM tweetMedia m WHERE m.tweet_id = t.id AND m.type IN ('video','animated_gif')))
-            OR (:type = 'ARTICLE' AND EXISTS (SELECT 1 FROM tweetTextEntityAnnotation a
-                  WHERE a.tweet_id = t.id AND a.type = 'urls' AND a.expanded_url IS NOT NULL
-                    AND a.expanded_url NOT LIKE '%twitter.com%' AND a.expanded_url NOT LIKE '%x.com%'))
-            OR (:type = 'THREAD'  AND (t.conversation_id <> t.id
-                  OR EXISTS (SELECT 1 FROM tweetEntity s WHERE s.conversation_id = t.conversation_id AND s.id <> t.id AND s.referenced = 0)))
-            OR (:type = 'TEXT'    AND NOT EXISTS (SELECT 1 FROM tweetMedia m WHERE m.tweet_id = t.id)
-                  AND NOT EXISTS (SELECT 1 FROM tweetTextEntityAnnotation a WHERE a.tweet_id = t.id AND a.type = 'urls'
-                    AND a.expanded_url IS NOT NULL AND a.expanded_url NOT LIKE '%twitter.com%' AND a.expanded_url NOT LIKE '%x.com%'))
-          )
+          AND ($TYPE_PREDICATE)
     """,
     )
     fun countTombstoneAware(type: String): Flow<Int>
 
     /**
      * One-shot snapshot of the total active (non-referenced, non-tombstoned) bookmark count.
-     * Used exclusively by the completeness reconciler to compare against the Firestore server
-     * total — it cares only about the ALL-type total, not any active type filter, so it omits
-     * the type-predicate block that [countTombstoneAware] carries.
+     * Cares only about the ALL-type total, not any active type filter, so it omits the
+     * type-predicate block that [countTombstoneAware] carries.
      */
     @Query(
         """
@@ -282,6 +281,23 @@ interface TweetDao {
     """,
     )
     suspend fun countAllActive(): Int
+
+    /**
+     * Number of bookmark rows the device has SYNCED (`referenced = 0`), tombstones included.
+     * This — not [countAllActive] — is what the completeness reconciler compares against the
+     * server's `total - referenced - deleted`: a long-press delete writes only a local
+     * tombstone (the row and the server doc both remain), so excluding tombstones would make
+     * every device with more than a handful of local deletes look permanently incomplete and
+     * re-enumerate the whole corpus on each cold start. A confirmed delete (server
+     * `deleted = true`) keeps its local row, so it counts here and not on the server — the
+     * safe direction (local ≥ server).
+     */
+    @Query("SELECT COUNT(*) FROM tweetEntity WHERE referenced = 0")
+    suspend fun countSynced(): Int
+
+    /** Reactive twin of [countSynced] for the reconciler's auto-clear watcher. */
+    @Query("SELECT COUNT(*) FROM tweetEntity WHERE referenced = 0")
+    fun countSyncedFlow(): Flow<Int>
 
     /**
      * Reactive count for the tag-filtered feed. Mirrors [getTweetsByTagsTombstoneAware]'s
@@ -297,19 +313,7 @@ interface TweetDao {
         WHERE t.referenced = 0
           AND d.bookmarkId IS NULL
           AND tt.tagName IN (:tagNames)
-          AND (
-            :type = 'ALL'
-            OR (:type = 'IMAGE'   AND EXISTS (SELECT 1 FROM tweetMedia m WHERE m.tweet_id = t.id AND m.type = 'photo'))
-            OR (:type = 'VIDEO'   AND EXISTS (SELECT 1 FROM tweetMedia m WHERE m.tweet_id = t.id AND m.type IN ('video','animated_gif')))
-            OR (:type = 'ARTICLE' AND EXISTS (SELECT 1 FROM tweetTextEntityAnnotation a
-                  WHERE a.tweet_id = t.id AND a.type = 'urls' AND a.expanded_url IS NOT NULL
-                    AND a.expanded_url NOT LIKE '%twitter.com%' AND a.expanded_url NOT LIKE '%x.com%'))
-            OR (:type = 'THREAD'  AND (t.conversation_id <> t.id
-                  OR EXISTS (SELECT 1 FROM tweetEntity s WHERE s.conversation_id = t.conversation_id AND s.id <> t.id AND s.referenced = 0)))
-            OR (:type = 'TEXT'    AND NOT EXISTS (SELECT 1 FROM tweetMedia m WHERE m.tweet_id = t.id)
-                  AND NOT EXISTS (SELECT 1 FROM tweetTextEntityAnnotation a WHERE a.tweet_id = t.id AND a.type = 'urls'
-                    AND a.expanded_url IS NOT NULL AND a.expanded_url NOT LIKE '%twitter.com%' AND a.expanded_url NOT LIKE '%x.com%'))
-          )
+          AND ($TYPE_PREDICATE)
     """,
     )
     fun countByTagsTombstoneAware(
@@ -331,7 +335,7 @@ interface TweetDao {
     @Query(
         """
         SELECT t.rowid AS db_rowid,
-               1 + (SELECT COUNT(*) FROM tweetEntity s WHERE s.conversation_id = t.conversation_id AND s.id <> t.id AND s.referenced = 0 AND t.conversation_id <> '') AS thread_count,
+               $THREAD_COUNT_PROJECTION,
                t.*
         FROM tweetEntity t
         LEFT JOIN deleted_bookmarks d ON t.id = d.bookmarkId AND d.source = 'twitter'
@@ -355,7 +359,7 @@ interface TweetDao {
     @Query(
         """
         SELECT t.rowid AS db_rowid,
-               1 + (SELECT COUNT(*) FROM tweetEntity s WHERE s.conversation_id = t.conversation_id AND s.id <> t.id AND s.referenced = 0 AND t.conversation_id <> '') AS thread_count,
+               $THREAD_COUNT_PROJECTION,
                t.*
         FROM tweetEntity t
         LEFT JOIN deleted_bookmarks d ON t.id = d.bookmarkId AND d.source = 'twitter'
@@ -493,6 +497,10 @@ interface TweetDao {
     /** Delete a tweet's url-entity annotation rows. Backs the duplicate-safe link re-fetch. */
     @Query("DELETE FROM tweetTextEntityAnnotation WHERE tweet_id = :tweetId AND type = 'urls'")
     suspend fun deleteUrlAnnotationsForTweet(tweetId: String)
+
+    /** A tweet's current url-entity annotation rows; lets the link re-fetch skip a no-op rewrite. */
+    @Query("SELECT * FROM tweetTextEntityAnnotation WHERE tweet_id = :tweetId AND type = 'urls'")
+    suspend fun getUrlAnnotationsForTweet(tweetId: String): List<TweetTextEntityAnnotation>
 
     /**
      * Replace a tweet's url-entity annotation rows with the freshly-fetched set. `entityId`

@@ -15,27 +15,42 @@ import timber.log.Timber
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.cancellation.CancellationException
 
-/** Tally for one backfill sweep pass: how many tweets were processed, how many carried media back, and whether the bound was hit. */
+/**
+ * Tally for one backfill sweep pass: how many tweets were processed, how many carried data
+ * back, whether the bound was hit, and the keyset cursor to RESUME from next time (the last
+ * id processed; empty when the sweep drained to the end).
+ */
 internal data class SweepResult(
     val processed: Int,
     val recovered: Int,
     val capped: Boolean,
+    val lastCursor: String = "",
 )
 
 /**
- * One-time media backfill for the legacy (pre-cutover) bookmark corpus. Tweets
- * collected before the cloud poll function wrote media/includes docs may have no
- * `tweetMedia` rows locally; this worker sweeps every media-less tweet and re-pulls
- * its entity set from Firestore via [com.github.jayteealao.twitter.data.Repository.refetchTweetMedia]
- * (idempotent, IGNORE-on-conflict). When media lands, Room's InvalidationTracker
- * re-emits the card with images AND completes `count-and-number`'s IMAGE type-filter
- * for those tweets.
+ * One-time legacy-corpus repair for bookmarks synced before the cloud poll wrote the
+ * full entity set. Despite the name (kept so the WorkManager unique-work name and the
+ * SharedPreferences generation flag stay stable across installs), it runs FOUR sweeps,
+ * each re-pulling one kind of missing data from Firestore idempotently
+ * (IGNORE-on-conflict) via the corresponding
+ * [com.github.jayteealao.twitter.data.Repository] re-fetch:
+ *  - media-less tweets → `refetchTweetMedia` (photo/video rows);
+ *  - video tweets with no stream variants → `refetchTweetMedia`;
+ *  - external-link tweets with no resolved preview → `refetchTweetLinks`;
+ *  - quote tweets whose quoted body never landed → `refetchTweetQuotes`.
+ * A fifth legacy repair belongs here as another sweep, not in a new worker. When data
+ * lands, Room's InvalidationTracker re-emits the card (and the IMAGE / ARTICLE type
+ * filters and counts complete for those tweets).
  *
  * Runs exactly once per install: a SharedPreferences flag (set on a successful
  * sweep) short-circuits every later enqueue. Mirrors [TwitterSyncWorker]'s
- * EntryPoint + default-WorkerFactory pattern (no Hilt WorkerFactory). The sweep is
+ * EntryPoint + default-WorkerFactory pattern (no Hilt WorkerFactory). Each sweep is
  * bounded ([MAX_BACKFILL_TWEETS]) and network-constrained so it cannot fan out
- * unboundedly; a cap hit is logged rather than silently truncated.
+ * unboundedly; a cap hit is logged rather than silently truncated, and the per-sweep
+ * keyset cursor is PERSISTED so the next attempt resumes where this one stopped.
+ * Without that, the media-less and external-link page queries — whose result sets
+ * keep genuinely text-only / link-less tweets after a no-op re-fetch — would re-pull
+ * the same first 500 tweets' full entity sets on every retry, forever.
  */
 class MediaBackfillWorker(
     appContext: Context,
@@ -62,6 +77,7 @@ class MediaBackfillWorker(
 
         val syncFacade = entry.twitterSyncFacade()
         val repository = entry.repository()
+        val cursors = SweepCursors(ctx, uid)
 
         // Cumulative count across all four sweeps, surfaced as a NON-foreground
         // progress notification so the otherwise-silent legacy backfill is visible
@@ -82,14 +98,16 @@ class MediaBackfillWorker(
                     { after -> syncFacade.getTweetsWithoutMedia(after, BATCH_SIZE) },
                     { id -> repository.refetchTweetMedia(id) },
                     onPageProcessed,
-                )
+                    startCursor = cursors.get("media-less"),
+                ).also { cursors.put("media-less", it) }
             val variants =
                 runBackfillSweep(
                     "variants-empty",
                     { after -> syncFacade.getVideoTweetsWithoutVariants(after, BATCH_SIZE) },
                     { id -> repository.refetchTweetMedia(id) },
                     onPageProcessed,
-                )
+                    startCursor = cursors.get("variants-empty"),
+                ).also { cursors.put("variants-empty", it) }
             // Pass 3: external-link tweets with no url-entity row, repaired from the server-side
             // link enrichment via refetchTweetLinks (link previews); the media sweep's
             // refetchTweetMedia early-returns for media-less tweets, so links need their own pass.
@@ -99,7 +117,8 @@ class MediaBackfillWorker(
                     { after -> syncFacade.getExternalLinkTweetsWithoutPreview(after, BATCH_SIZE) },
                     { id -> repository.refetchTweetLinks(id) },
                     onPageProcessed,
-                )
+                    startCursor = cursors.get("external-link"),
+                ).also { cursors.put("external-link", it) }
             // Pass 4: tweets that reference a quoted tweet whose body never landed
             // locally, repaired from the server-written quoted doc via refetchTweetQuotes
             // (quoted tweets); resolves the FK-free junction so the card renders the quote.
@@ -109,7 +128,8 @@ class MediaBackfillWorker(
                     { after -> syncFacade.getQuoteTweetsWithoutBody(after, BATCH_SIZE) },
                     { id -> repository.refetchTweetQuotes(id) },
                     onPageProcessed,
-                )
+                    startCursor = cursors.get("quoted-body"),
+                ).also { cursors.put("quoted-body", it) }
 
             // H1 fix: only stamp the generation as done when ALL sweeps drained fully
             // (none were capped). If any sweep hit the cap, more tweets remain — return
@@ -126,11 +146,18 @@ class MediaBackfillWorker(
             )
             if (allComplete) {
                 markBackfillDone(ctx, uid)
+                cursors.clear()
                 Timber.tag(TAG).i("completed all sweeps; generation stamped done")
                 Result.success()
-            } else {
-                Timber.tag(TAG).d("sweep capped; scheduling retry to drain remaining tweets")
+            } else if (runAttemptCount < MAX_RETRY_ATTEMPTS) {
+                // The persisted cursors make every retry drain NEW ids, so the retries converge.
+                Timber.tag(TAG).d("sweep capped; scheduling retry to drain remaining tweets from the saved cursors")
                 Result.retry()
+            } else {
+                // Bounded: stop this chain without stamping done. The next app start
+                // re-enqueues (flag unset) and resumes from the saved cursors.
+                Timber.tag(TAG).w("sweep capped after $runAttemptCount attempts; deferring the remainder to the next launch")
+                Result.success()
             }
         } catch (e: CancellationException) {
             throw e
@@ -142,6 +169,39 @@ class MediaBackfillWorker(
         } finally {
             // Clear the progress notification whatever the outcome — best-effort.
             SyncNotifications.cancelBackfill(ctx)
+        }
+    }
+
+    /**
+     * Per-uid, per-generation resume cursors for each sweep so a capped run's next attempt
+     * (or the next launch) continues from where it stopped instead of re-sweeping the same
+     * first page window. Cleared once every sweep has drained.
+     */
+    internal class SweepCursors(
+        context: Context,
+        private val uid: String,
+    ) {
+        private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+        private fun key(label: String) = "${KEY_CURSOR_PREFIX}${uid}_${CURRENT_GENERATION}_$label"
+
+        fun get(label: String): String = prefs.getString(key(label), "") ?: ""
+
+        fun put(
+            label: String,
+            result: SweepResult,
+        ) {
+            // A drained sweep (not capped) resets so a later generation re-sweeps from the top.
+            val value = if (result.capped) result.lastCursor else ""
+            prefs.edit().putString(key(label), value).apply()
+        }
+
+        fun clear() {
+            val editor = prefs.edit()
+            prefs.all.keys
+                .filter { it.startsWith("${KEY_CURSOR_PREFIX}${uid}_") }
+                .forEach { editor.remove(it) }
+            editor.apply()
         }
     }
 
@@ -209,6 +269,8 @@ class MediaBackfillWorker(
                 .apply()
         }
 
+        private const val KEY_CURSOR_PREFIX = "media_backfill_cursor_"
+
         private fun buildRequest(): OneTimeWorkRequest =
             OneTimeWorkRequestBuilder<MediaBackfillWorker>()
                 .setConstraints(
@@ -254,15 +316,17 @@ class MediaBackfillWorker(
  *
  * The page fetch is wrapped so a transient error propagates to the caller (which
  * returns `Result.retry()` without stamping the generation done); a [CancellationException]
- * is rethrown so worker cancellation is honored.
+ * is rethrown so worker cancellation is honored. [startCursor] resumes a previously capped
+ * sweep; [SweepResult.lastCursor] is the id to resume from next time.
  */
 internal suspend fun runBackfillSweep(
     label: String,
     page: suspend (cursor: String) -> List<String>,
     refetch: suspend (id: String) -> Boolean,
     onPageProcessed: (pageSize: Int) -> Unit = {},
+    startCursor: String = "",
 ): SweepResult {
-    var cursor = ""
+    var cursor = startCursor
     var processed = 0
     var recovered = 0
     while (processed < MediaBackfillWorker.MAX_BACKFILL_TWEETS) {
@@ -292,5 +356,5 @@ internal suspend fun runBackfillSweep(
                 "remaining tweets will be re-swept on retry",
         )
     }
-    return SweepResult(processed, recovered, capped)
+    return SweepResult(processed, recovered, capped, lastCursor = cursor)
 }

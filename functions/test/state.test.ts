@@ -15,13 +15,17 @@ describe("oauth state token", () => {
     (secrets.getOAuthStateSecret as jest.Mock).mockResolvedValue(TEST_KEY);
   });
 
-  it("signs and verifies a round-trip including cv claim", async () => {
-    const token = await signOAuthState("uid1", "nonce1", "verifier-43chars-AAAAAAAAAAAAAAAAAAAAAAAA");
+  it("signs and verifies a round-trip of { uid, nonce } and never carries a verifier", async () => {
+    const token = await signOAuthState("uid1", "nonce1");
     const claims = await verifyOAuthState(token);
     expect(claims.uid).toBe("uid1");
     expect(claims.nonce).toBe("nonce1");
-    expect(claims.cv).toBe("verifier-43chars-AAAAAAAAAAAAAAAAAAAAAAAA");
     expect(typeof claims.iat).toBe("number");
+    // RFC 7636 §4.1: the code_verifier must stay private; the state travels on the
+    // authorize/callback URLs, so its (unencrypted) payload must not contain one.
+    const payload = JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString("utf8"));
+    expect(payload.cv).toBeUndefined();
+    expect(JSON.stringify(payload)).not.toContain("verifier");
   });
 
   it("rejects a token signed with the wrong key", async () => {
@@ -61,26 +65,17 @@ describe("oauth state token", () => {
     await expect(verifyOAuthState(malformed)).rejects.toThrow("invalid_state_claims");
   });
 
-  it("rejects a token missing the cv claim", async () => {
-    const noCv = await new SignJWT({ uid: "uid1", nonce: "n" })
+  it("accepts a legacy token that still carries a cv claim (ignored)", async () => {
+    const withCv = await new SignJWT({ uid: "uid1", nonce: "n", cv: "cv" })
       .setProtectedHeader({ alg: "HS256" })
       .setIssuer("crumb-functions")
       .setAudience("crumb-oauth-callback")
       .setIssuedAt()
       .setExpirationTime("600s")
       .sign(TEST_KEY);
-    await expect(verifyOAuthState(noCv)).rejects.toThrow("invalid_state_claims");
-  });
-
-  it("rejects a token with an empty cv claim", async () => {
-    const emptyCv = await new SignJWT({ uid: "uid1", nonce: "n", cv: "" })
-      .setProtectedHeader({ alg: "HS256" })
-      .setIssuer("crumb-functions")
-      .setAudience("crumb-oauth-callback")
-      .setIssuedAt()
-      .setExpirationTime("600s")
-      .sign(TEST_KEY);
-    await expect(verifyOAuthState(emptyCv)).rejects.toThrow("invalid_state_claims");
+    const claims = await verifyOAuthState(withCv);
+    expect(claims).toEqual(expect.objectContaining({ uid: "uid1", nonce: "n" }));
+    expect((claims as unknown as Record<string, unknown>).cv).toBeUndefined();
   });
 
   it("rejects a future-dated token (iat beyond 5s clock tolerance)", async () => {

@@ -58,6 +58,18 @@ android {
     }
 
     sourceSets {
+        // The exported Room schemas feed MigrationTestHelper, which reads them through
+        // the instrumentation context's AssetManager. The migration suite runs under
+        // Robolectric in the unit-test source set so it rides the PR gate, and the
+        // Robolectric asset package is built from the DEBUG variant's merged assets only
+        // (unit-test source-set assets are not merged in), so the schemas ride the debug
+        // build type. They never reach release. The androidTest wiring stays for any
+        // on-device run.
+        debug {
+            assets {
+                srcDirs("$projectDir/schemas")
+            }
+        }
         androidTest {
             assets {
                 srcDirs("$projectDir/schemas")
@@ -161,7 +173,7 @@ dependencies {
     implementation(libs.bundles.retrofit)
 
 //    datastore
-    implementation "androidx.datastore:datastore-preferences:1.1.7"
+    implementation(libs.datastorePreferences)
 
 //    coil
     implementation(libs.coil.compose)
@@ -197,6 +209,8 @@ dependencies {
     testImplementation(libs.androidx.work.testing)
     testImplementation 'io.mockk:mockk-android:1.13.10'
     testImplementation 'io.mockk:mockk:1.13.10'
+    testImplementation(libs.room.testing)
+    testImplementation 'androidx.test.ext:junit:1.1.3'
     androidTestImplementation 'androidx.test.ext:junit:1.1.3'
     androidTestImplementation 'androidx.test.espresso:espresso-core:3.4.0'
     androidTestImplementation(platform(libs.compose.bom))
@@ -212,12 +226,11 @@ dependencies {
 //    correctErrorTypes true
 //}
 
-// Cutover deletion gate — fails the build if any Twitter HTTP symbol or
-// retired Prefs constant reappears in Android source after the
-// `cutover-migration` slice. Mirrors `verifyReleaseDebugInjectorAbsent` style.
-// Phase 1 ships with an empty `symbols` list (gate wired, no-op); the list is
-// populated at Step 19 after the deletion sweep + migration files land so the
-// project compiles continuously.
+// Cutover deletion gate — fails the build if any retired Twitter HTTP-client
+// symbol or legacy Prefs token constant reappears in Android source. The listed
+// files were deleted when bookmark sync moved server-side; this keeps a stray
+// merge or copy-paste from bringing them back. Mirrors the
+// `verifyReleaseDebugInjectorAbsent` style.
 tasks.register("verifyCutoverDeletions") {
     doLast {
         def symbols = [

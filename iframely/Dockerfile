@@ -2,9 +2,11 @@ FROM node:22-alpine
 
 WORKDIR /app
 
-# Pin itteco/iframely to a specific release tag for reproducible builds.
+# Pin itteco/iframely to a specific release tag for reproducible builds. Upstream tags
+# are date-stamped (`vYY.MM.DD`; e.g. v26.09.17 = commit fedf129f96d848cda80b2736ce4de9ba119dbd68);
+# the earlier `1.8.2` pin named a tag that does not exist, so the image never built.
 # Override with --build-arg IFRAMELY_VERSION=<tag> if needed.
-ARG IFRAMELY_VERSION=1.8.2
+ARG IFRAMELY_VERSION=v26.09.17
 
 RUN apk add --no-cache git && \
     git clone --depth 1 --branch ${IFRAMELY_VERSION} \

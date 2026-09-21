@@ -995,10 +995,14 @@ class BookmarksViewModelTest {
     // Force an id into the private dirty set so the overwrite path can be exercised
     // in isolation (mirrors the wasPlayingBeforePause reflection precedent above).
     private fun markTweetDirty(id: String) {
-        val field = BookmarksViewModel::class.java.getDeclaredField("dirtyTweetIds")
+        // The dirty set lives on the shared TagFilterDelegate the ViewModel owns.
+        val delegateField = BookmarksViewModel::class.java.getDeclaredField("tagFilter")
+        delegateField.isAccessible = true
+        val delegate = delegateField.get(vm)
+        val field = delegate.javaClass.getDeclaredField("dirtyIds")
         field.isAccessible = true
         @Suppress("UNCHECKED_CAST")
-        (field.get(vm) as MutableSet<String>).add(id)
+        (field.get(delegate) as MutableSet<String>).add(id)
     }
 
     @Test

@@ -30,6 +30,7 @@ import timber.log.Timber
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.cancellation.CancellationException
+import androidx.work.ListenableWorker.Result as WorkResult
 
 /**
  * Streaming Twitter bookmark sync. Replaces `Repository.syncFromFirestoreLocked`:
@@ -53,6 +54,7 @@ class TwitterSyncWorker(
         val entry = EntryPointAccessors.fromApplication(ctx, SyncEntryPoint::class.java)
         val runAsForegroundService = inputData.getBoolean(KEY_RUN_AS_FOREGROUND, false)
         val enqueuedUid = inputData.getString(KEY_UID)
+        val rewindCursor = inputData.getBoolean(KEY_REWIND_CURSOR, false)
         val db = entry.appDatabase()
         val syncFacade = entry.twitterSyncFacade()
         val syncProgressDao = entry.syncProgressDao()
@@ -65,6 +67,7 @@ class TwitterSyncWorker(
             enqueuedUid = enqueuedUid,
             runAsForegroundService = runAsForegroundService,
             runAttemptCount = runAttemptCount,
+            rewindCursor = rewindCursor,
             // On API 31+ WorkManager surfaces why the worker was stopped; the
             // Android-15 dataSync 6h cap reports STOP_REASON_TIMEOUT. Used to turn
             // a timeout-driven stop into a retry (not a false "sync failed" alert).
@@ -95,6 +98,15 @@ class TwitterSyncWorker(
     companion object {
         const val KEY_RUN_AS_FOREGROUND = "run_as_foreground"
         const val KEY_UID = "uid"
+
+        /**
+         * Reconciliation rewind: the worker treats the persisted cursor as absent and
+         * re-enumerates from scratch. Owned by the worker (not written by the caller ahead
+         * of time) so that an already-running worker — which read the OLD cursor into memory
+         * before the rewind — cannot upsert its advanced cursor over a caller-side rewind. The
+         * enqueue that carries this flag uses REPLACE, so the stale worker is stopped first.
+         */
+        const val KEY_REWIND_CURSOR = "rewind_cursor"
         const val UNIQUE_NAME_PREFIX = "twitter-sync-"
         const val MAX_RETRY_ATTEMPTS = 5
 
@@ -108,6 +120,7 @@ class TwitterSyncWorker(
         fun buildRequest(
             uid: String,
             runAsForegroundService: Boolean,
+            rewindCursor: Boolean = false,
         ): OneTimeWorkRequest =
             OneTimeWorkRequestBuilder<TwitterSyncWorker>()
                 .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
@@ -121,10 +134,51 @@ class TwitterSyncWorker(
                     workDataOf(
                         KEY_RUN_AS_FOREGROUND to runAsForegroundService,
                         KEY_UID to uid,
+                        KEY_REWIND_CURSOR to rewindCursor,
                     ),
                 ).build()
     }
 }
+
+/**
+ * Why the stream stopped early. Thrown from inside the collector as a plain (non-cancellation)
+ * exception so the two synthetic stops never share a handler with a GENUINE cancellation of the
+ * worker's coroutine (WorkManager teardown, lost network constraint, the Android-15 6h cap).
+ */
+private class SyncStreamStop(
+    val reason: Reason,
+) : RuntimeException(reason.name) {
+    enum class Reason {
+        /** A batch fetch timed out: retry WITHOUT advancing the cursor. */
+        FETCH_FAILED,
+
+        /** WorkManager already began stopping this worker: skip the commit, surface as cancellation. */
+        STOPPED_BEFORE_COMMIT,
+    }
+}
+
+/** Retry until [TwitterSyncWorker.MAX_RETRY_ATTEMPTS], then fail — the shared transient-failure cap. */
+private fun retryOrFail(runAttemptCount: Int): WorkResult =
+    if (runAttemptCount >= TwitterSyncWorker.MAX_RETRY_ATTEMPTS) WorkResult.failure() else WorkResult.retry()
+
+/**
+ * Stamp the run-scoped fields onto a repository-computed [SyncCursor]. The repository owns
+ * the phase-aware cursor math; the worker only adds `uid`, the batch count and the clock.
+ */
+private fun SyncCursor.toProgress(
+    uid: String,
+    totalBatchesIngested: Int,
+): SyncProgress =
+    SyncProgress(
+        uid = uid,
+        lastHighCursorCreatedAt = highCreatedAt,
+        lastHighCursorTweetId = highTweetId,
+        lastLowCursorCreatedAt = lowCreatedAt,
+        lastLowCursorTweetId = lowTweetId,
+        totalBatchesIngested = totalBatchesIngested,
+        lastUpdatedAtMs = System.currentTimeMillis(),
+        lastIncrementalRetrievedAtMs = incrementalWatermarkMillis,
+    )
 
 /**
  * Extracted decision logic — exposed as a top-level suspend so Robolectric
@@ -155,6 +209,10 @@ internal suspend fun runTwitterSync(
     enqueuedUid: String?,
     runAsForegroundService: Boolean,
     runAttemptCount: Int,
+    // Reconciliation rewind (see TwitterSyncWorker.KEY_REWIND_CURSOR): ignore the persisted
+    // cursor and re-enumerate from scratch. Safe because every aggregate insert is
+    // IGNORE-on-conflict, so rows the device already has are no-ops on re-fetch.
+    rewindCursor: Boolean = false,
     stopReason: () -> Int = { WorkInfo.STOP_REASON_NOT_STOPPED },
     // CONC-8 (minimal guard): reflects CoroutineWorker.isStopped, which WorkManager
     // flips as soon as it begins cancelling a superseded worker (e.g. a REPLACE from
@@ -168,12 +226,11 @@ internal suspend fun runTwitterSync(
     isStopped: () -> Boolean = { false },
     setForegroundInfo: suspend (ForegroundInfo) -> Unit,
     commitBatch: suspend (orderedBatch: List<com.github.jayteealao.twitter.models.TweetEntities>, progress: SyncProgress) -> Unit,
-): androidx.work.ListenableWorker.Result {
+): WorkResult {
     val uid = authGateway.currentUser.value?.uid
     if (uid.isNullOrEmpty()) {
         Timber.tag("IncrementalSync").d("skip uid=null")
-        return androidx.work.ListenableWorker.Result
-            .failure()
+        return WorkResult.failure()
     }
     // Reject a job whose enqueued account no longer matches the signed-in user
     // (sign-out then sign-in to a different account while this job was queued).
@@ -183,8 +240,7 @@ internal suspend fun runTwitterSync(
     // WorkManager does not retry it.
     if (!enqueuedUid.isNullOrEmpty() && enqueuedUid != uid) {
         Timber.tag("IncrementalSync").w("skip uid_mismatch enqueued=$enqueuedUid current=$uid")
-        return androidx.work.ListenableWorker.Result
-            .success()
+        return WorkResult.success()
     }
 
     if (runAsForegroundService) {
@@ -192,7 +248,10 @@ internal suspend fun runTwitterSync(
             .onFailure { Timber.tag("IncrementalSync").w(it, "setForegroundInfo failed (continuing as background work)") }
     }
 
-    val priorProgress = syncProgressDao.get(uid)
+    val priorProgress = if (rewindCursor) null else syncProgressDao.get(uid)
+    if (rewindCursor) {
+        Timber.tag("IncrementalSync").i("cursor_rewound uid=$uid reason=reconcile; re-enumerating from scratch")
+    }
     if (priorProgress != null) {
         Timber
             .tag("IncrementalSync")
@@ -222,12 +281,7 @@ internal suspend fun runTwitterSync(
             incrementalWatermarkMillis = priorProgress?.lastIncrementalRetrievedAtMs,
         )
 
-    // Set to true when the repository emits fetchFailed=true (a timed-out batch).
-    // Checked in the CancellationException catch to return Result.retry() without
-    // advancing the cursor for that batch.
-    var fetchFailedRetry = false
-
-    val result: androidx.work.ListenableWorker.Result =
+    val result: WorkResult =
         try {
             // Bound the local-ID set to limit heap allocation. IDs are sorted by the
             // database's default order so taking the tail keeps the most recently added
@@ -253,12 +307,10 @@ internal suspend fun runTwitterSync(
                     when (emission) {
                         is SyncEmission.Failed -> {
                             // A timed-out batch — do NOT commit an advanced cursor for it.
-                            // Signal the outer catch to return retry().
                             Timber.tag("IncrementalSync").w(
                                 "fetch_failed_batch; stopping collection to retry without advancing cursor",
                             )
-                            fetchFailedRetry = true
-                            throw CancellationException("fetch_failed_batch")
+                            throw SyncStreamStop(SyncStreamStop.Reason.FETCH_FAILED)
                         }
 
                         is SyncEmission.Checkpoint -> {
@@ -268,18 +320,6 @@ internal suspend fun runTwitterSync(
                             // No entities to ingest — this just records the watermark /
                             // backfill floor on a nothing-new run, so the batch count is NOT
                             // bumped.
-                            val advancedProgress =
-                                SyncProgress(
-                                    uid = uid,
-                                    lastHighCursorCreatedAt = emission.cursor.highCreatedAt,
-                                    lastHighCursorTweetId = emission.cursor.highTweetId,
-                                    lastLowCursorCreatedAt = emission.cursor.lowCreatedAt,
-                                    lastLowCursorTweetId = emission.cursor.lowTweetId,
-                                    totalBatchesIngested = batchIdx,
-                                    lastUpdatedAtMs = System.currentTimeMillis(),
-                                    lastIncrementalRetrievedAtMs = emission.cursor.incrementalWatermarkMillis,
-                                )
-
                             // CONC-8 guard: if WorkManager has already begun stopping this
                             // worker (e.g. superseded by a REPLACE enqueue), skip the commit
                             // rather than risk persisting a cursor older than what the
@@ -287,9 +327,9 @@ internal suspend fun runTwitterSync(
                             // param doc above for the residual.
                             if (isStopped()) {
                                 Timber.tag("IncrementalSync").w("stopped_before_commit; skipping commit to avoid stale cursor")
-                                throw CancellationException("stopped_before_commit")
+                                throw SyncStreamStop(SyncStreamStop.Reason.STOPPED_BEFORE_COMMIT)
                             }
-                            commitBatch(emptyList(), advancedProgress)
+                            commitBatch(emptyList(), emission.cursor.toProgress(uid, batchIdx))
                         }
 
                         is SyncEmission.Batch -> {
@@ -303,21 +343,12 @@ internal suspend fun runTwitterSync(
                             // same as a checkpoint: persist the cursor, don't bump the count.
                             val checkpointOnly = orderedBatch.isEmpty()
                             val advancedProgress =
-                                SyncProgress(
-                                    uid = uid,
-                                    lastHighCursorCreatedAt = emission.cursor.highCreatedAt,
-                                    lastHighCursorTweetId = emission.cursor.highTweetId,
-                                    lastLowCursorCreatedAt = emission.cursor.lowCreatedAt,
-                                    lastLowCursorTweetId = emission.cursor.lowTweetId,
-                                    totalBatchesIngested = if (checkpointOnly) batchIdx else batchIdx + 1,
-                                    lastUpdatedAtMs = System.currentTimeMillis(),
-                                    lastIncrementalRetrievedAtMs = emission.cursor.incrementalWatermarkMillis,
-                                )
+                                emission.cursor.toProgress(uid, if (checkpointOnly) batchIdx else batchIdx + 1)
 
                             // CONC-8 guard: see the Checkpoint branch above.
                             if (isStopped()) {
                                 Timber.tag("IncrementalSync").w("stopped_before_commit; skipping commit to avoid stale cursor")
-                                throw CancellationException("stopped_before_commit")
+                                throw SyncStreamStop(SyncStreamStop.Reason.STOPPED_BEFORE_COMMIT)
                             }
                             commitBatch(orderedBatch, advancedProgress)
                             if (checkpointOnly) return@collect
@@ -340,79 +371,55 @@ internal suspend fun runTwitterSync(
                 }
 
             Timber.tag("IncrementalSync").i("completed totalBatches=$batchIdx uid=$uid")
-            androidx.work.ListenableWorker.Result
-                .success()
+            WorkResult.success()
+        } catch (e: SyncStreamStop) {
+            when (e.reason) {
+                // A timed-out batch must retry WITHOUT advancing the cursor — the failed
+                // batch's IDs will be re-enumerated. Capped like the other transient branches
+                // so a batch that keeps timing out eventually surfaces as a terminal failure.
+                SyncStreamStop.Reason.FETCH_FAILED -> {
+                    Timber.tag("IncrementalSync").w("fetch_failed_retry attempt=$runAttemptCount")
+                    retryOrFail(runAttemptCount)
+                }
+
+                // WorkManager is already tearing this worker down: surface it as the genuine
+                // cancellation it is (never a false terminal success or error alert).
+                SyncStreamStop.Reason.STOPPED_BEFORE_COMMIT -> {
+                    throw CancellationException("stopped_before_commit")
+                }
+            }
         } catch (e: TimeoutCancellationException) {
             Timber.tag("IncrementalSync").w(e, "transient timeout attempt=$runAttemptCount")
-            if (runAttemptCount >= TwitterSyncWorker.MAX_RETRY_ATTEMPTS) {
-                androidx.work.ListenableWorker.Result
-                    .failure()
-            } else {
-                androidx.work.ListenableWorker.Result
-                    .retry()
-            }
+            retryOrFail(runAttemptCount)
         } catch (e: CancellationException) {
-            // A fetch-failed cancellation (timed-out batch) must retry WITHOUT
-            // advancing the cursor — the failed batch's IDs will be re-enumerated.
-            // Neither a terminal success nor a terminal error alert should fire.
-            if (fetchFailedRetry) {
-                // Capped the same as the sibling TimeoutCancellationException/
-                // FirebaseFirestoreException branches below — without this, a batch that
-                // keeps timing out on fetch would retry forever instead of eventually
-                // surfacing as a terminal failure.
-                if (runAttemptCount >= TwitterSyncWorker.MAX_RETRY_ATTEMPTS) {
-                    Timber.tag("IncrementalSync").w("fetch_failed_retry attempt=$runAttemptCount; exceeded cap, failing")
-                    androidx.work.ListenableWorker.Result
-                        .failure()
-                } else {
-                    Timber.tag("IncrementalSync").w("fetch_failed_retry attempt=$runAttemptCount; scheduling retry")
-                    androidx.work.ListenableWorker.Result
-                        .retry()
-                }
-            } else if (stopReason() == WorkInfo.STOP_REASON_TIMEOUT) {
+            if (stopReason() == WorkInfo.STOP_REASON_TIMEOUT) {
                 // WorkManager stops the foreground dataSync worker when the Android-15 6h cap
                 // is hit, cancelling this coroutine. Per-batch commits already made progress
                 // durable, so a timeout stop is a retry — NOT a real failure — and must not
                 // raise the "sync failed" alert. Any other cancellation (e.g. a lost network
                 // constraint) is genuine: rethrow it so structured concurrency is preserved.
                 Timber.tag("IncrementalSync").w("stopped_by_timeout attempt=$runAttemptCount; retrying, no error alert")
-                androidx.work.ListenableWorker.Result
-                    .retry()
+                WorkResult.retry()
             } else {
                 throw e
             }
         } catch (e: FirebaseFirestoreException) {
             if (e.code == FirebaseFirestoreException.Code.UNAVAILABLE && runAttemptCount < TwitterSyncWorker.MAX_RETRY_ATTEMPTS) {
                 Timber.tag("IncrementalSync").w(e, "firestore unavailable, retry attempt=$runAttemptCount")
-                androidx.work.ListenableWorker.Result
-                    .retry()
+                WorkResult.retry()
             } else {
                 Timber.tag("IncrementalSync").e(e, "firestore_failed code=${e.code}")
-                androidx.work.ListenableWorker.Result
-                    .failure()
+                WorkResult.failure()
             }
         } catch (e: IOException) {
             Timber.tag("IncrementalSync").w(e, "transient_io_failure attempt=$runAttemptCount")
-            if (runAttemptCount >= TwitterSyncWorker.MAX_RETRY_ATTEMPTS) {
-                androidx.work.ListenableWorker.Result
-                    .failure()
-            } else {
-                androidx.work.ListenableWorker.Result
-                    .retry()
-            }
+            retryOrFail(runAttemptCount)
         } catch (e: android.database.SQLException) {
             Timber.tag("IncrementalSync").w(e, "transient_db_failure attempt=$runAttemptCount")
-            if (runAttemptCount >= TwitterSyncWorker.MAX_RETRY_ATTEMPTS) {
-                androidx.work.ListenableWorker.Result
-                    .failure()
-            } else {
-                androidx.work.ListenableWorker.Result
-                    .retry()
-            }
+            retryOrFail(runAttemptCount)
         } catch (e: Exception) {
             Timber.tag("IncrementalSync").e(e, "unexpected_failure attempt=$runAttemptCount")
-            androidx.work.ListenableWorker.Result
-                .failure()
+            WorkResult.failure()
         }
 
     // Terminal alerts fire only on the foreground cold-start drain — the path that
@@ -424,18 +431,8 @@ internal suspend fun runTwitterSync(
         // Compare against the public Result factories (Result.Success/.Failure are
         // @RestrictTo and cannot be referenced directly). retry() matches neither.
         when {
-            result ==
-                androidx.work.ListenableWorker.Result
-                    .success() && syncedCount > 0 -> {
-                SyncNotifications.notifyTerminalSuccess(ctx, syncedCount)
-            }
-
-            result ==
-                androidx.work.ListenableWorker.Result
-                    .failure()
-            -> {
-                SyncNotifications.notifyTerminalError(ctx)
-            }
+            result == WorkResult.success() && syncedCount > 0 -> SyncNotifications.notifyTerminalSuccess(ctx, syncedCount)
+            result == WorkResult.failure() -> SyncNotifications.notifyTerminalError(ctx)
         }
     }
     return result

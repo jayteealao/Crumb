@@ -120,6 +120,7 @@ fun TweetData.toBookmark(tags: List<String> = emptyList()): Bookmark {
         isThread = tweet.conversationId != tweet.id || threadCount > 1,
         threadCount = threadCount,
         isDeleted = false,
+        isLegacyRow = tweet.retrievedAt == null,
         pendingDelete = tweet.pendingDelete,
         sourceUrl = "https://twitter.com/${user.username}/status/${tweet.id}",
         // The card's index strip shows this as the per-row "number in the DB".

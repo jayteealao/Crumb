@@ -43,6 +43,8 @@ class SwipeHandlerTest {
 
             override fun enqueueRefresh() = Unit
 
+            override fun enqueueReconcile() = Unit
+
             override fun observeIsRunning(): Flow<Boolean> = flowOf(false)
         }
 

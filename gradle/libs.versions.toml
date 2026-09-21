@@ -44,9 +44,11 @@ compose-runtime = {module = "androidx.compose.runtime:runtime-livedata"}
 activityCompose = {module = "androidx.activity:activity-compose", version = "1.8.2"}
 lifecycleViewmodelCompose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version = "2.5.1"}
 lifecycleRuntimeCompose = {module = "androidx.lifecycle:lifecycle-runtime-compose", version = "2.6.0-alpha03"}
-hiltNavigationCompose = {module = "androidx.hilt:hilt-navigation-compose", version = "1.0.0"}
+hiltNavigationCompose = {module = "androidx.hilt:hilt-navigation-compose", version = "1.1.0"}
 navigationCompose = {module = "androidx.navigation:navigation-compose", version = "2.5.3"}
 pagingCompose = {module = "androidx.paging:paging-compose", version = "3.3.6"}
+#datastore
+datastorePreferences = {module = "androidx.datastore:datastore-preferences", version = "1.1.7"}
 #retrofit
 retrofit-core = { module = "com.squareup.retrofit2:retrofit", version.ref = "retrofit" }
 retrofit-gson = { module = "com.squareup.retrofit2:converter-gson", version.ref = "retrofit" }

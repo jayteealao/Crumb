@@ -1,7 +1,6 @@
 package com.github.jayteealao.crumbs.screens
 
 import android.content.Context
-import android.content.Intent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -42,15 +41,14 @@ import com.github.jayteealao.crumbs.designsystem.theme.CrumbsTheme
 import com.github.jayteealao.crumbs.designsystem.theme.LocalCrumbsColors
 import com.github.jayteealao.crumbs.designsystem.theme.LocalCrumbsTypography
 import com.github.jayteealao.crumbs.models.Bookmark
-import com.github.jayteealao.crumbs.models.ContentType
 import com.github.jayteealao.reddit.models.RedditPostData
 import com.github.jayteealao.reddit.screens.RedditViewModel
 import com.github.jayteealao.reddit.screens.toBookmark
 import com.github.jayteealao.twitter.models.TweetData
 import com.github.jayteealao.twitter.screens.BookmarksViewModel
 import com.github.jayteealao.twitter.screens.FeedVideoEffects
+import com.github.jayteealao.twitter.screens.TwitterFeedCard
 import com.github.jayteealao.twitter.screens.toBookmark
-import timber.log.Timber
 
 @androidx.compose.runtime.Immutable
 data class AllBookmarksUiState(
@@ -71,7 +69,6 @@ data class AllBookmarksUiState(
  *   decides between the in-app detail (Twitter) and the system view intent (Reddit).
  * @param onLongPress Called with the [Bookmark] and screen-space anchor when the user long-presses a card.
  * @param onConnectAccountClick Called when the user taps the connect-account CTA in the empty state.
- * @param onLoadTags Called with a single bookmark id to lazily load its tags (legacy path).
  * @param onLoadTwitterTags Called with a batch of Twitter bookmark ids when a new page snapshot is available.
  * @param onLoadRedditTags Called with a batch of Reddit bookmark ids when a new page snapshot is available.
  * @param onLinkClick Called with the outbound link URL when the user taps a Twitter card's link preview.
@@ -99,7 +96,6 @@ fun AllBookmarksScreen(
     onCardClick: (Bookmark) -> Unit,
     onLongPress: (Bookmark, Offset) -> Unit,
     onConnectAccountClick: () -> Unit,
-    onLoadTags: (String) -> Unit,
     onLoadTwitterTags: (List<String>) -> Unit,
     onLoadRedditTags: (List<String>) -> Unit,
     onLinkClick: (String) -> Unit = {},
@@ -189,46 +185,23 @@ fun AllBookmarksScreen(
                     emptyTitle = "NO TWITTER CRUMBS YET",
                     emptyMessage = "Start saving tweets to see them here.",
                 ) { bookmark ->
-                    val id = bookmark.id
-                    // Legacy re-fetch effects, as on the Twitter tab: a media-less card, or a
-                    // video card whose stream variants never synced, asks the data layer to
-                    // re-pull its media once per session; without this PLAY stays inert on a
-                    // legacy video row because playVideo has no variant and no videoUrl.
-                    val needsMediaRefetch =
-                        (bookmark.imageUrls.isEmpty() && bookmark.videoUrl == null) ||
-                            (bookmark.contentType == ContentType.Video && bookmark.videoVariants.isEmpty())
-                    if (needsMediaRefetch) {
-                        LaunchedEffect(id) { onRequestMediaRefetch(id) }
-                    }
-                    val needsLinkRefetch =
-                        bookmark.linkUrl == null &&
-                            bookmark.contentType != ContentType.Image &&
-                            bookmark.contentType != ContentType.Video &&
-                            bookmark.previewText.contains("http")
-                    if (needsLinkRefetch) {
-                        LaunchedEffect("link-$id") { onRequestLinkRefetch(id) }
-                    }
-                    val needsQuoteRefetch = bookmark.quotedTweetId != null && bookmark.quotedText == null
-                    if (needsQuoteRefetch) {
-                        LaunchedEffect("quote-$id") { onRequestQuoteRefetch(id) }
-                    }
-                    CrumbsBookmarkCard(
+                    // The legacy repair effects, player binding and card call are shared with
+                    // the Twitter tab via TwitterFeedCard so the two feeds cannot drift.
+                    TwitterFeedCard(
                         bookmark = bookmark,
-                        onCardClick = { onCardClick(bookmark) },
+                        onCardClick = onCardClick,
                         onLongPress = onLongPress,
-                        // Twitter rows show the rowid the feed query surfaces, as on the
-                        // Twitter tab; Reddit rows have dbNumber = 0 and keep 000.
-                        indexOverride = "%03d".format(bookmark.dbNumber),
                         onImageClick = { tappedIndex -> imageViewer = bookmark.imageUrls to tappedIndex },
                         onLinkClick = onLinkClick,
                         onQuoteClick = onQuoteClick,
-                        // Bind the shared player to this card only when it is the single active
-                        // video AND the full-screen viewer is closed, so exactly one surface
-                        // holds the player at a time.
-                        videoPlayer = if (!videoViewerOpen && id == activeVideoId) videoPlayer else null,
-                        onVideoPlay = { onVideoPlay(bookmark) },
-                        onVideoExpand = { onVideoExpand(bookmark) },
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                        onRequestMediaRefetch = onRequestMediaRefetch,
+                        onRequestLinkRefetch = onRequestLinkRefetch,
+                        onRequestQuoteRefetch = onRequestQuoteRefetch,
+                        videoPlayer = videoPlayer,
+                        activeVideoId = activeVideoId,
+                        videoViewerOpen = videoViewerOpen,
+                        onVideoPlay = onVideoPlay,
+                        onVideoExpand = onVideoExpand,
                     )
                 }
             }
@@ -387,7 +360,7 @@ fun AllBookmarksRoute(
     FeedVideoEffects(viewModel = bookmarksViewModel, lazyListState = lazyListState, activeVideoId = activeVideoId)
 
     val twitterTagsMap by bookmarksViewModel.tagsForTweet.collectAsStateWithLifecycle()
-    val redditTagsMap by redditViewModel.tagsForTweet.collectAsStateWithLifecycle()
+    val redditTagsMap by redditViewModel.tagsForItem.collectAsStateWithLifecycle()
     // Twitter and Reddit ids occupy disjoint namespaces, so this union is collision-free.
     // Merging both maps lets Reddit bookmarks resolve their own chips on the mixed ALL
     // feed — previously every id was routed through the Twitter-only tag query.
@@ -412,11 +385,10 @@ fun AllBookmarksRoute(
         onConnectAccountClick = {
             navController?.navigate(Screens.LOGINSCREEN.name)
         },
-        onLoadTags = { id -> bookmarksViewModel.loadTagsForTweet(id) },
         onLoadTwitterTags = { ids -> bookmarksViewModel.loadTagsForItems(ids) },
         onLoadRedditTags = { ids -> redditViewModel.loadTagsForItems(ids) },
-        onLinkClick = { url -> openInBrowser(context, url) },
-        onQuoteClick = { url -> openInBrowser(context, url) },
+        onLinkClick = { url -> openExternal(context, url) },
+        onQuoteClick = { url -> openExternal(context, url) },
         onRequestMediaRefetch = bookmarksViewModel::refetchMediaIfMissing,
         onRequestLinkRefetch = bookmarksViewModel::refetchLinksIfMissing,
         onRequestQuoteRefetch = bookmarksViewModel::refetchQuotesIfMissing,
@@ -429,22 +401,6 @@ fun AllBookmarksRoute(
         lazyListState = lazyListState,
         contentPadding = contentPadding,
     )
-}
-
-/**
- * Opens [url] in the external browser (not Custom Tabs): CATEGORY_BROWSABLE plus an
- * ActivityNotFound guard, the same launch the Twitter tab uses for link previews and
- * quoted tweets.
- */
-private fun openInBrowser(
-    context: Context,
-    url: String,
-) {
-    val intent =
-        Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
-            .addCategory(Intent.CATEGORY_BROWSABLE)
-    runCatching { context.startActivity(intent) }
-        .onFailure { Timber.w(it, "No browser to open link: $url") }
 }
 
 // `RedditPostData.toBookmark` lives in feature/reddit
@@ -463,7 +419,6 @@ private fun PreviewAllBookmarksEmptyLight() {
             onCardClick = {},
             onLongPress = { _, _ -> },
             onConnectAccountClick = {},
-            onLoadTags = {},
             onLoadTwitterTags = {},
             onLoadRedditTags = {},
         )
@@ -481,7 +436,6 @@ private fun PreviewAllBookmarksEmptyDark() {
             onCardClick = {},
             onLongPress = { _, _ -> },
             onConnectAccountClick = {},
-            onLoadTags = {},
             onLoadTwitterTags = {},
             onLoadRedditTags = {},
         )

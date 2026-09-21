@@ -1,4 +1,6 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
+
+import { assertAllowlisted } from "../lib/allowlist";
 import { randomBytes } from "node:crypto";
 
 const PKCE_VERIFIER_PATTERN = /^[A-Za-z0-9\-._~]{43,128}$/;
@@ -9,13 +11,14 @@ const PKCE_VERIFIER_PATTERN = /^[A-Za-z0-9\-._~]{43,128}$/;
  * @remarks
  * Called by the Android client before redirecting the user to the X OAuth
  * consent screen. The client generates a PKCE `code_verifier` locally and
- * passes it here; the server signs a JWT containing the verifier and a random
- * nonce (CSRF protection) and returns the compact state string.
+ * passes it here; the server stores the verifier server-side keyed by a random
+ * nonce (CSRF protection + single-use guard), signs a JWT carrying only
+ * `{ uid, nonce }`, and returns the compact state string. The verifier is never
+ * placed in the state, which travels unencrypted on the authorize/callback URLs.
  *
  * The state token is valid for 10 minutes (600 s). After the OAuth redirect,
- * `oauthCallback` verifies the state and extracts the code verifier to
- * complete the PKCE exchange without the client needing to persist the verifier
- * server-side.
+ * `oauthCallback` verifies the state and consumes the stored verifier to
+ * complete the PKCE exchange.
  *
  * @param request - Callable request. `request.data.code_verifier` (string,
  *   43–128 characters from the unreserved PKCE alphabet `[A-Za-z0-9-._~]`)
@@ -31,6 +34,9 @@ export const mintOAuthState = onCall(async (request) => {
   if (!request.auth) {
     throw new HttpsError("unauthenticated", "Sign-in required");
   }
+  // The OAuth callback has no Firebase auth of its own; the signed state minted here is its
+  // proof of an allowlisted caller, so the allowlist gate for the whole link flow lives here.
+  await assertAllowlisted(request.auth);
 
   const data = (request.data ?? {}) as { code_verifier?: unknown };
   const codeVerifier = data.code_verifier;
@@ -42,7 +48,12 @@ export const mintOAuthState = onCall(async (request) => {
   }
 
   const { signOAuthState } = await import("../lib/state");
+  const { storeCodeVerifier } = await import("../lib/pkce");
   const nonce = randomBytes(32).toString("base64url");
-  const state = await signOAuthState(request.auth.uid, nonce, codeVerifier);
-  return { state, expiresAt: Math.floor(Date.now() / 1000) + 600 };
+  const expiresAt = Math.floor(Date.now() / 1000) + 600;
+  // The verifier is persisted server-side keyed by the nonce and never placed in the
+  // state (which is signed, not encrypted, and travels on the redirect URLs).
+  await storeCodeVerifier(request.auth.uid, nonce, codeVerifier, new Date(expiresAt * 1000));
+  const state = await signOAuthState(request.auth.uid, nonce);
+  return { state, expiresAt };
 });

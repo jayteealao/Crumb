@@ -51,7 +51,54 @@ class SyncStatusRepositoryTest {
         every { docRef.collection("sync_status") } returns syncStatusCollection
         every { syncStatusCollection.document("state") } returns statusDoc
         every { statusDoc.get(Source.SERVER) } returns Tasks.forResult(snapshot) as Task<DocumentSnapshot>
+        // Default: no local cache entry (first run) — the seed is skipped and only the
+        // server read populates the flow.
+        every { statusDoc.get(Source.CACHE) } returns
+            Tasks.forException(
+                com.google.firebase.firestore.FirebaseFirestoreException(
+                    "Failed to get document from cache",
+                    com.google.firebase.firestore.FirebaseFirestoreException.Code.UNAVAILABLE,
+                ),
+            )
     }
+
+    @Test
+    fun firstRefresh_seedsFromLocalCache_beforeTheServerAnswers() =
+        runTest {
+            val cached = mockk<DocumentSnapshot>()
+            every { cached.exists() } returns true
+            every { cached.data } returns mapOf("linked" to true, "xUserId" to "cached-x")
+            every { statusDoc.get(Source.CACHE) } returns Tasks.forResult(cached) as Task<DocumentSnapshot>
+            // The server answers with the authoritative (different) value.
+            every { snapshot.data } returns mapOf("linked" to true, "xUserId" to "server-x")
+
+            val repo = SyncStatusRepository(firestore, auth)
+            val result = repo.refresh()
+
+            verify(exactly = 1) { statusDoc.get(Source.CACHE) }
+            verify(exactly = 1) { statusDoc.get(Source.SERVER) }
+            assertEquals("server-x", result?.xUserId)
+            // A second refresh (forced past the throttle) never re-seeds from the cache.
+            repo.refresh(force = true)
+            verify(exactly = 1) { statusDoc.get(Source.CACHE) }
+        }
+
+    @Test
+    fun firstRefresh_keepsCachedValue_whenTheServerReadFails() =
+        runTest {
+            val cached = mockk<DocumentSnapshot>()
+            every { cached.exists() } returns true
+            every { cached.data } returns mapOf("linked" to true, "xUserId" to "cached-x")
+            every { statusDoc.get(Source.CACHE) } returns Tasks.forResult(cached) as Task<DocumentSnapshot>
+            every { statusDoc.get(Source.SERVER) } returns
+                Tasks.forException<DocumentSnapshot>(RuntimeException("offline"))
+
+            val repo = SyncStatusRepository(firestore, auth)
+            val result = repo.refresh()
+
+            assertEquals(true, result?.linked)
+            assertEquals("cached-x", repo.flow.value?.xUserId)
+        }
 
     @Test
     fun refresh_returnsParsedSyncStatus() =

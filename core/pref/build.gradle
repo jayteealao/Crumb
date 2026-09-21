@@ -1,5 +1,5 @@
 plugins {
-    id 'com.android.library'
+    id 'crumbs.android.library'
     id 'com.google.devtools.ksp'
     id 'com.google.dagger.hilt.android'
     id 'org.jmailen.kotlinter'
@@ -7,10 +7,8 @@ plugins {
 
 android {
     namespace 'com.github.jayteealao.pref'
-    compileSdk 36
 
     defaultConfig {
-        minSdk 24
         targetSdk 35
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
@@ -23,21 +21,11 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
-    compileOptions {
-        sourceCompatibility JavaVersion.VERSION_17
-        targetCompatibility JavaVersion.VERSION_17
-    }
-}
-
-kotlin {
-    compilerOptions {
-        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
-    }
 }
 
 dependencies {
 
-    implementation 'androidx.datastore:datastore-preferences:1.1.7'
+    implementation(libs.datastorePreferences)
     implementation(libs.kotlinx.serialization.json)
     //    hilt
     implementation(libs.hilt.android)

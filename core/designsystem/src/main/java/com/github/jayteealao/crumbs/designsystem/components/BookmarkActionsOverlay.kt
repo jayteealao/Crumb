@@ -36,7 +36,7 @@ import com.github.jayteealao.crumbs.designsystem.theme.LocalCrumbsStroke
 import com.github.jayteealao.crumbs.designsystem.theme.LocalCrumbsTypography
 import com.github.jayteealao.crumbs.models.Bookmark
 import kotlinx.collections.immutable.ImmutableList
-import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.toImmutableList
 
 /**
  * Screen-level bookmark long-press overlay. Renders the action cells inline in
@@ -69,7 +69,7 @@ fun BookmarkActionsOverlay(
     currentTags: ImmutableList<String>,
     availableTags: ImmutableList<String>,
     onDismiss: () -> Unit,
-    onActionSelect: (CrumbsAction) -> Unit,
+    onActionSelect: (BookmarkAction) -> Unit,
     onTagsSave: (ImmutableList<String>) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -149,12 +149,15 @@ fun BookmarkActionsOverlay(
                 BookmarkActionGrid(
                     actions = POPUP_ACTION_TEMPLATE,
                     onSelect = { action ->
-                        when (action.id) {
-                            "tag" -> {
+                        when (action) {
+                            BookmarkAction.Tag -> {
                                 tagEditorVisible = true
                             }
 
-                            else -> {
+                            BookmarkAction.Open,
+                            BookmarkAction.Share,
+                            BookmarkAction.Delete,
+                            -> {
                                 onActionSelect(action)
                                 onDismiss()
                             }
@@ -228,8 +231,8 @@ fun BookmarkActionsOverlay(
  */
 @Composable
 private fun BookmarkActionGrid(
-    actions: ImmutableList<CrumbsAction>,
-    onSelect: (CrumbsAction) -> Unit,
+    actions: ImmutableList<BookmarkAction>,
+    onSelect: (BookmarkAction) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -265,15 +268,7 @@ private fun BookmarkActionGrid(
 }
 
 /**
- * Pre-instantiated action template — id/label/primary/danger metadata is
- * static so the bundle does not need to be rebuilt on each composition. The
- * id-keyed dispatcher above routes TAG locally to the tag editor and all
- * other ids out to [onActionSelect].
+ * The grid order: TAG / OPEN / SHARE / DELETE. [BookmarkAction.Tag] routes locally to
+ * the tag editor; the rest go out through [onActionSelect].
  */
-private val POPUP_ACTION_TEMPLATE: kotlinx.collections.immutable.ImmutableList<CrumbsAction> =
-    persistentListOf(
-        CrumbsAction(id = "tag", label = "Tag", hint = "Add", primary = true),
-        CrumbsAction(id = "open", label = "Open", hint = "Url"),
-        CrumbsAction(id = "share", label = "Share", hint = "Link"),
-        CrumbsAction(id = "delete", label = "Delete", hint = "Remove", danger = true),
-    )
+private val POPUP_ACTION_TEMPLATE: ImmutableList<BookmarkAction> = BookmarkAction.entries.toImmutableList()

@@ -9,10 +9,22 @@
 appId: com.github.jayteealao.crumbs
 ---
 - launchApp:
-    clearState: true
     arguments:
       debug_action: "seed_partial_sync_progress"
       batch_k: "3"
+- runFlow:
+    when:
+      visible:
+        id: "login-screen"
+    commands:
+      - tapOn:
+          id: "login-skip-auth"
+- extendedWaitUntil:
+    visible:
+      id: "home-screen"
+    timeout: 10000
+- tapOn:
+    id: "nav-tab-twitter"
 - extendedWaitUntil:
     visible:
       id: "twitter-bookmarks-screen"

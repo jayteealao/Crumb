@@ -1,6 +1,5 @@
 package com.github.jayteealao.reddit.screens
 
-import android.content.Intent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,6 +22,7 @@ import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
+import com.github.jayteealao.crumbs.data.openExternalUrl
 import com.github.jayteealao.crumbs.designsystem.components.CrumbsBookmarkCard
 import com.github.jayteealao.crumbs.designsystem.components.EmptyState
 import com.github.jayteealao.crumbs.designsystem.components.LoadingCard
@@ -47,7 +47,6 @@ data class RedditBookmarksUiState(
  * @param pagedPosts Paged [RedditPostData] from the database, or `null` when the user is not logged in.
  * @param onCardClick Called with the source URL when the user taps a bookmark card.
  * @param onLongPress Called with the [Bookmark] and screen-space anchor on long-press for the action overlay.
- * @param onLoadTags Called with a single post id to lazily load its tags (legacy single-item path).
  * @param onLoadTagsForIds Called with a batch of post ids when a new page snapshot is visible.
  * @param onConnectClick Called when the user taps the connect CTA in the logged-out empty state.
  */
@@ -57,7 +56,6 @@ fun RedditBookmarksScreen(
     pagedPosts: LazyPagingItems<RedditPostData>?,
     onCardClick: (String) -> Unit,
     onLongPress: (Bookmark, Offset) -> Unit,
-    onLoadTags: (String) -> Unit,
     onLoadTagsForIds: (List<String>) -> Unit,
     onConnectClick: () -> Unit,
     contentPadding: PaddingValues = PaddingValues(0.dp),
@@ -193,7 +191,7 @@ fun RedditBookmarksRoute(
     val context = LocalContext.current
     val pagedPosts = redditViewModel.pagingFlowData().collectAsLazyPagingItems()
     val loggedIn by redditViewModel.isAccessTokenAvailable.collectAsStateWithLifecycle()
-    val tagsMap by redditViewModel.tagsForTweet.collectAsStateWithLifecycle()
+    val tagsMap by redditViewModel.tagsForItem.collectAsStateWithLifecycle()
 
     LaunchedEffect(loggedIn) {
         if (loggedIn) {
@@ -214,12 +212,8 @@ fun RedditBookmarksRoute(
                 tagsMap = tagsMap,
             ),
         pagedPosts = if (loggedIn) pagedPosts else null,
-        onCardClick = { url ->
-            val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
-            context.startActivity(intent)
-        },
+        onCardClick = { url -> openExternalUrl(context, url) },
         onLongPress = onLongPress,
-        onLoadTags = { id -> redditViewModel.loadTagsForTweet(id) },
         onLoadTagsForIds = { ids -> redditViewModel.loadTagsForItems(ids) },
         onConnectClick = { context.startActivity(redditViewModel.authIntent()) },
         contentPadding = contentPadding,
@@ -268,7 +262,6 @@ private fun PreviewRedditEmptyLight() {
             pagedPosts = null,
             onCardClick = {},
             onLongPress = { _, _ -> },
-            onLoadTags = {},
             onLoadTagsForIds = {},
             onConnectClick = {},
         )
@@ -284,7 +277,6 @@ private fun PreviewRedditEmptyDark() {
             pagedPosts = null,
             onCardClick = {},
             onLongPress = { _, _ -> },
-            onLoadTags = {},
             onLoadTagsForIds = {},
             onConnectClick = {},
         )

@@ -287,12 +287,10 @@ describe("runPoll (daily-poll)", () => {
 
     const result = await runPoll("uid1", { reason: "trigger" });
     expect(result.ok).toBe(false);
+    // Assert the reason directly — a branch on the reason would pass for any failure.
+    expect(result).toMatchObject({ ok: false, reason: "debounced" });
     if (!result.ok && result.reason === "debounced") {
-      expect(result.reason).toBe("debounced");
       expect(typeof result.retryAfter).toBe("number");
-    } else {
-      // Should always be debounced in this test path
-      expect(result.ok).toBe(false);
     }
     expect(fetchSpy).not.toHaveBeenCalled();
   });
@@ -402,10 +400,11 @@ describe("runPoll (daily-poll)", () => {
     expect(totalOps).toBe(600);
   });
 
-  it("(l) pending_delete precondition: deleted=true docs are skipped via chunked `in` query", async () => {
+  it("(l) pending_delete precondition: deleted=true docs are skipped from the single projected scan", async () => {
     // 60 stored tweets, two marked deleted. Empty bookmarks page → all 60
-    // land in missingNow → 2 chunks of 30 `in` queries → 58 pending_delete
-    // writes.
+    // land in missingNow → the `deleted` flag comes from the one
+    // select(referenced, deleted) scan (no second `in` read pass) → 58
+    // pending_delete writes.
     const ctx = setupFake();
     setLinkedSyncStatus(ctx, "uid1");
     for (let i = 1; i <= 60; i++) {
@@ -425,14 +424,14 @@ describe("runPoll (daily-poll)", () => {
     if (result.ok) {
       expect(result.itemsFlaggedPendingDelete).toBe(58);
     }
-    // 60 ids → 2 chunks of 30 → 2 documentId `in` queryGet entries.
+    // No documentId `in` re-read: the precondition rides the projected scan.
     const docIdInQueries = ctx.journal.filter(
       (e): e is Extract<JournalEntry, { op: "queryGet" }> =>
         e.op === "queryGet" &&
         e.path === "users/uid1/tweets" &&
         !!e.where?.some((w) => w.field === "__name__" && w.op === "in"),
     );
-    expect(docIdInQueries).toHaveLength(2);
+    expect(docIdInQueries).toHaveLength(0);
     // No pending_delete set on T30 or T45.
     const deletedSetEvents = ctx.journal.filter(
       (e): e is Extract<JournalEntry, { op: "set" }> =>

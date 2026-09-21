@@ -88,7 +88,7 @@ class TweetDaoSortTest {
             dao.insertTweet(tweet("ret-tieEarlier", retrievedAt = 1_500L, createdAt = "2021-06-01T00:00:00.000Z"))
             dao.insertTweet(tweet("ret-tieLater", retrievedAt = 1_500L, createdAt = "2021-07-01T00:00:00.000Z"))
 
-            val ids = loadAllIds(dao.getTweets())
+            val ids = loadAllIds(dao.getTweetsTombstoneAware("ALL"))
 
             assertEquals(
                 listOf(

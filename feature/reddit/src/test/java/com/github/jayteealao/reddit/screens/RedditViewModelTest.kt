@@ -137,7 +137,7 @@ class RedditViewModelTest {
     fun initialTagsForTweet_isEmpty() =
         runTest(dispatcher) {
             advanceUntilIdle()
-            assertTrue(vm.tagsForTweet.value.isEmpty())
+            assertTrue(vm.tagsForItem.value.isEmpty())
         }
 
     // -------------------------------------------------------------------------
@@ -357,32 +357,32 @@ class RedditViewModelTest {
         }
 
     // -------------------------------------------------------------------------
-    // 12. loadTagsForTweet
+    // 12. loadTagsForItem
     // -------------------------------------------------------------------------
 
     @Test
-    fun loadTagsForTweet_populatesTagsMap() =
+    fun loadTagsForItem_populatesTagsMap() =
         runTest(dispatcher) {
             coEvery { tagRepository.getTagsForTweet("post-1") } returns listOf("kotlin", "android")
 
-            vm.loadTagsForTweet("post-1")
+            vm.loadTagsForItem("post-1")
             advanceUntilIdle()
 
-            assertEquals(listOf("kotlin", "android"), vm.tagsForTweet.value["post-1"])
+            assertEquals(listOf("kotlin", "android"), vm.tagsForItem.value["post-1"])
         }
 
     @Test
-    fun loadTagsForTweet_mergesMultipleEntries() =
+    fun loadTagsForItem_mergesMultipleEntries() =
         runTest(dispatcher) {
             coEvery { tagRepository.getTagsForTweet("p1") } returns listOf("a")
             coEvery { tagRepository.getTagsForTweet("p2") } returns listOf("b")
 
-            vm.loadTagsForTweet("p1")
-            vm.loadTagsForTweet("p2")
+            vm.loadTagsForItem("p1")
+            vm.loadTagsForItem("p2")
             advanceUntilIdle()
 
-            assertEquals(listOf("a"), vm.tagsForTweet.value["p1"])
-            assertEquals(listOf("b"), vm.tagsForTweet.value["p2"])
+            assertEquals(listOf("a"), vm.tagsForItem.value["p1"])
+            assertEquals(listOf("b"), vm.tagsForItem.value["p2"])
         }
 
     // -------------------------------------------------------------------------
@@ -402,8 +402,8 @@ class RedditViewModelTest {
             vm.loadTagsForItems(listOf("p1", "p2"))
             advanceUntilIdle()
 
-            assertEquals(listOf("kotlin"), vm.tagsForTweet.value["p1"])
-            assertEquals(listOf("android", "compose"), vm.tagsForTweet.value["p2"])
+            assertEquals(listOf("kotlin"), vm.tagsForItem.value["p1"])
+            assertEquals(listOf("android", "compose"), vm.tagsForItem.value["p2"])
         }
 
     @Test
@@ -413,7 +413,7 @@ class RedditViewModelTest {
             advanceUntilIdle()
 
             coVerify(exactly = 0) { tagRepository.getTagsForItems(any()) }
-            assertTrue(vm.tagsForTweet.value.isEmpty())
+            assertTrue(vm.tagsForItem.value.isEmpty())
         }
 
     // -------------------------------------------------------------------------
@@ -558,10 +558,14 @@ class RedditViewModelTest {
     // -------------------------------------------------------------------------
 
     private fun markPostDirty(id: String) {
-        val field = RedditViewModel::class.java.getDeclaredField("dirtyPostIds")
+        // The dirty set lives on the shared TagFilterDelegate the ViewModel owns.
+        val delegateField = RedditViewModel::class.java.getDeclaredField("tagFilter")
+        delegateField.isAccessible = true
+        val delegate = delegateField.get(vm)
+        val field = delegate.javaClass.getDeclaredField("dirtyIds")
         field.isAccessible = true
         @Suppress("UNCHECKED_CAST")
-        (field.get(vm) as MutableSet<String>).add(id)
+        (field.get(delegate) as MutableSet<String>).add(id)
     }
 
     @Test
@@ -603,14 +607,14 @@ class RedditViewModelTest {
             coEvery { tagRepository.getTagsForItems(listOf("p1")) } returns mapOf("p1" to listOf("kotlin"))
             vm.loadTagsForItems(listOf("p1"))
             advanceUntilIdle()
-            assertEquals(listOf("kotlin"), vm.tagsForTweet.value["p1"])
+            assertEquals(listOf("kotlin"), vm.tagsForItem.value["p1"])
 
             markPostDirty("p1")
             coEvery { tagRepository.getTagsForItems(listOf("p1")) } returns mapOf("p1" to emptyList())
             vm.loadTagsForItems(listOf("p1"))
             advanceUntilIdle()
 
-            assertEquals(emptyList<String>(), vm.tagsForTweet.value["p1"])
+            assertEquals(emptyList<String>(), vm.tagsForItem.value["p1"])
         }
 
     @Test

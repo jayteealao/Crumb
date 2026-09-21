@@ -16,6 +16,44 @@
 
 import { assertSafeHop, isSafePublicUrl, DnsLookupAll } from "./og";
 
+/** Byte cap for an oEmbed JSON reply (mirrors the 512 KiB HTML cap in og.ts). */
+const MAX_OEMBED_BYTES = 512 * 1024;
+
+/**
+ * Read at most `maxBytes` of a response body as UTF-8 text. Returns null — after cancelling
+ * the stream — when the body exceeds the cap, so the caller never buffers more than the cap.
+ * Returns the text, or `{ parsed }` when the response exposes no stream/text (test doubles).
+ */
+async function readBounded(resp: Response, maxBytes: number): Promise<unknown> {
+  const declared = Number(resp.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) return null;
+  if (!resp.body || typeof resp.body.getReader !== "function") {
+    // No stream to bound (a real Response always has one; test doubles may not).
+    if (typeof resp.text === "function") return await resp.text();
+    return { parsed: await resp.json() };
+  }
+  const reader = resp.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) {
+      total += value.length;
+      if (total > maxBytes) {
+        try {
+          await reader.cancel();
+        } catch {
+          // best-effort
+        }
+        return null;
+      }
+      chunks.push(value);
+    }
+  }
+  return Buffer.concat(chunks.map((c) => Buffer.from(c))).toString("utf8");
+}
+
 // ---------------------------------------------------------------------------
 // Provider registry
 // ---------------------------------------------------------------------------
@@ -153,10 +191,15 @@ export async function fetchOembed(
     });
     if (!resp.ok) return null;
 
+    // Bound the body before parsing: the endpoint href is scraped from attacker-controlled
+    // HTML, and an unbounded resp.json() on a multi-hundred-MB reply would OOM the
+    // instance. Same cap as the HTML path; anything larger is rejected outright.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let json: any;
     try {
-      json = await resp.json();
+      const bounded = await readBounded(resp, MAX_OEMBED_BYTES);
+      if (bounded === null) return null;
+      json = typeof bounded === "string" ? JSON.parse(bounded) : (bounded as { parsed: unknown }).parsed;
     } catch {
       return null;
     }

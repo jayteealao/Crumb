@@ -1,8 +1,11 @@
 package com.github.jayteealao.crumbs
 
+import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
@@ -23,6 +26,7 @@ import com.github.jayteealao.crumbs.screens.SettingsRoute
 import com.github.jayteealao.crumbs.screens.SplashRoute
 import com.github.jayteealao.crumbs.screens.ThreadDetailRoute
 import com.github.jayteealao.crumbs.screens.login.LoginRoute
+import com.github.jayteealao.twitter.oauth.OAuthResult
 import com.github.jayteealao.twitter.oauth.TwitterOAuthCoordinator
 import com.github.jayteealao.twitter.screens.BookmarksViewModel
 import com.github.jayteealao.twitter.screens.LoginViewModel
@@ -49,6 +53,30 @@ fun CrumbsNavHost(
             }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Cold-process OAuth completion: when the redirect from the Custom Tab lands in a NEW
+    // activity instance (process death / low-memory kill), the nav graph starts at the
+    // splash rather than the Connect screen, so nobody there collects the replayed result.
+    // Handle it here in that case — the server already linked the account, so refresh the
+    // sync status (the feed gate) and tell the user. The Connect screen, when it IS the
+    // current destination, keeps owning the result (it navigates home and consumes it).
+    val context = LocalContext.current
+    LaunchedEffect(twitterOAuthCoordinator) {
+        twitterOAuthCoordinator.results.collect { result ->
+            if (navController.currentDestination?.route == Screens.CONNECTX.name) return@collect
+            twitterOAuthCoordinator.consume()
+            when (result) {
+                is OAuthResult.Success -> {
+                    bookmarksViewModel.refreshSyncStatus()
+                    Toast.makeText(context, "Connected — bookmarks will appear soon", Toast.LENGTH_SHORT).show()
+                }
+
+                is OAuthResult.Failure -> {
+                    Toast.makeText(context, "Couldn't connect to X. Please try again.", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
     }
 
     NavHost(

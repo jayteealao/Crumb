@@ -50,11 +50,14 @@ LOG_PID=$!
 
 echo "==> Running Maestro flows"
 set +e
+# Keep this list in step with scripts/run-maestro.ps1: the seeded, session-free smoke set.
 maestro test \
     maestro/happy_path.yaml \
     maestro/long_press.yaml \
     maestro/filter_overlay.yaml \
     maestro/sync_error.yaml \
+    maestro/search_screen.yaml \
+    maestro/thread_detail.yaml \
     maestro/thread_flag.yaml
 MAESTRO_EXIT=$?
 set -e

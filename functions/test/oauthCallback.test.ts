@@ -12,12 +12,17 @@ jest.mock("../src/lib/poll", () => ({
   runPoll: mockRunPoll,
 }));
 
+// The PKCE verifier store is exercised by pkce.test.ts; here it is a controllable seam so
+// the callback's own behaviour (exchange, status writes, fan-out, redirects) is what runs.
+const mockConsumeCodeVerifier = jest.fn(async () => "cv-from-server-store");
+class MockInvalidPkceStateError extends Error {}
+jest.mock("../src/lib/pkce", () => ({
+  consumeCodeVerifier: mockConsumeCodeVerifier,
+  InvalidPkceStateError: MockInvalidPkceStateError,
+}));
+
 const mockDocSet = jest.fn(async () => undefined);
-// The single-use nonce guard (SEC-2) calls nonceRef.create(); a real Firestore
-// DocumentReference has it, so the mock must stub it too or the handler throws
-// "nonceRef.create is not a function" and short-circuits to a 500.
-const mockDocCreate = jest.fn(async () => undefined);
-const mockDoc = jest.fn(() => ({ set: mockDocSet, create: mockDocCreate }));
+const mockDoc = jest.fn(() => ({ set: mockDocSet }));
 
 jest.mock("../src/lib/admin", () => ({
   db: jest.fn(() => ({ doc: mockDoc })),
@@ -87,6 +92,7 @@ async function invoke(req: unknown, res: unknown): Promise<void> {
 describe("oauthCallback", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockConsumeCodeVerifier.mockResolvedValue("cv-from-server-store");
     (getXClientCredentials as jest.Mock).mockResolvedValue({
       clientId: "client-id",
       clientSecret: "client-secret",
@@ -116,12 +122,26 @@ describe("oauthCallback", () => {
     expect(mockRunPoll).not.toHaveBeenCalled();
   });
 
-  it("happy path: reads cv from state claims, persists refresh token, writes sync_status, fans out runPoll, redirects to success deep link", async () => {
+  it("rejects a replayed / unknown nonce with 400 before any exchange", async () => {
+    (verifyOAuthState as jest.Mock).mockResolvedValue({ uid: "uid1", nonce: "n", iat: Math.floor(Date.now() / 1000) });
+    mockConsumeCodeVerifier.mockRejectedValue(new MockInvalidPkceStateError("invalid_pkce_state_replay"));
+    const fetchSpy = jest.spyOn(globalThis, "fetch");
+
+    const req = makeReq({ code: "c", state: "replayed" });
+    const res = makeRes();
+    await invoke(req, res);
+
+    expect(res.statusCode).toBe(400);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(setRefreshToken).not.toHaveBeenCalled();
+    expect(mockRunPoll).not.toHaveBeenCalled();
+  });
+
+  it("happy path: consumes the server-side verifier, persists refresh token, writes sync_status, awaits the runPoll fan-out, redirects to success deep link", async () => {
     (verifyOAuthState as jest.Mock).mockResolvedValue({
       uid: "uid1",
       nonce: "n",
       iat: Math.floor(Date.now() / 1000),
-      cv: "cv-from-state-jwt",
     });
     const fetchSpy = jest.spyOn(globalThis, "fetch").mockResolvedValue(
       new Response(JSON.stringify({ refresh_token: "rt-secret", access_token: "at" }), {
@@ -146,11 +166,14 @@ describe("oauthCallback", () => {
       status: 302,
       url: "crumbs://graphitenerd.xyz/x-oauth-complete",
     });
+    expect(mockConsumeCodeVerifier).toHaveBeenCalledWith("n", "uid1");
     expect(mockRunPoll).toHaveBeenCalledWith("uid1");
+    // The poll is awaited (bounded) BEFORE the redirect, so its result is already in.
+    expect(mockRunPoll.mock.results[0].value).resolves.toEqual(expect.objectContaining({ ok: true }));
     const tokenCall = fetchSpy.mock.calls.find(([url]) => String(url).includes("oauth2/token"));
     expect(tokenCall).toBeDefined();
     const bodyParams = new URLSearchParams((tokenCall![1] as RequestInit).body as string);
-    expect(bodyParams.get("code_verifier")).toBe("cv-from-state-jwt");
+    expect(bodyParams.get("code_verifier")).toBe("cv-from-server-store");
   });
 
   it("X returns invalid_grant: writes lastError, no Secret Manager write, no runPoll fan-out, redirects to error deep link", async () => {
@@ -158,7 +181,6 @@ describe("oauthCallback", () => {
       uid: "uid1",
       nonce: "n",
       iat: Math.floor(Date.now() / 1000),
-      cv: "cv",
     });
     jest.spyOn(globalThis, "fetch").mockResolvedValue(
       new Response(JSON.stringify({ error: "invalid_grant" }), {

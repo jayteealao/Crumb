@@ -219,7 +219,43 @@ class MediaBackfillWorkerTest {
 
             assertTrue("hitting the bound must flag capped", result.capped)
             assertTrue(result.processed >= MediaBackfillWorker.MAX_BACKFILL_TWEETS)
+            assertEquals("the resume cursor must be the last id processed", "id-${n - 1}", result.lastCursor)
         }
+
+    @Test
+    fun runBackfillSweep_resumesFromStartCursor() =
+        runTest {
+            val seenCursors = mutableListOf<String>()
+            val result =
+                runBackfillSweep(
+                    label = "resume",
+                    page = { after ->
+                        seenCursors += after
+                        if (after == "id-499") listOf("id-500", "id-501") else emptyList()
+                    },
+                    refetch = { true },
+                    startCursor = "id-499",
+                )
+            assertEquals(listOf("id-499", "id-501"), seenCursors)
+            assertEquals(2, result.processed)
+            assertFalse(result.capped)
+        }
+
+    @Test
+    fun sweepCursors_persistOnlyWhileCapped_andClear() {
+        val cursors = MediaBackfillWorker.SweepCursors(context, "uid-c")
+        assertEquals("", cursors.get("media-less"))
+        cursors.put("media-less", SweepResult(processed = 500, recovered = 1, capped = true, lastCursor = "id-499"))
+        assertEquals("id-499", cursors.get("media-less"))
+        // Another uid never sees it.
+        assertEquals("", MediaBackfillWorker.SweepCursors(context, "uid-d").get("media-less"))
+        // A drained sweep resets its cursor.
+        cursors.put("media-less", SweepResult(processed = 3, recovered = 0, capped = false, lastCursor = "id-502"))
+        assertEquals("", cursors.get("media-less"))
+        cursors.put("external-link", SweepResult(processed = 500, recovered = 0, capped = true, lastCursor = "x"))
+        cursors.clear()
+        assertEquals("", cursors.get("external-link"))
+    }
 
     @Test
     fun runBackfillSweep_pageFetchThrows_propagatesToCaller() =

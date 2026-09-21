@@ -1,12 +1,10 @@
 package com.github.jayteealao.crumbs.screens
 
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import com.github.jayteealao.crumbs.Screens
+import com.github.jayteealao.crumbs.data.openExternalUrl
 import com.github.jayteealao.crumbs.models.Bookmark
 import com.github.jayteealao.crumbs.models.BookmarkSource
-import timber.log.Timber
 
 /**
  * What a tap on a bookmark card does. One decision shared by every feed surface, so the
@@ -39,14 +37,11 @@ fun tapActionFor(bookmark: Bookmark): TapAction =
 fun detailRoute(bookmarkId: String): String = "${Screens.THREADDETAIL.name}?bookmarkId=$bookmarkId"
 
 /**
- * Starts `ACTION_VIEW` on [url]. A missing handler is logged, not thrown, so a tap on a
- * device with no browser never crashes the screen.
+ * Starts `ACTION_VIEW` on [url] through the shared launcher ([openExternalUrl]): browsable
+ * category plus a missing-handler guard, so a tap on a device with no browser never
+ * crashes the screen.
  */
 fun openExternal(
     context: Context,
     url: String,
-) {
-    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-    runCatching { context.startActivity(intent) }
-        .onFailure { Timber.w(it, "No activity to open: $url") }
-}
+) = openExternalUrl(context, url)

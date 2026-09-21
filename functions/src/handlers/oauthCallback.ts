@@ -8,13 +8,18 @@ import { logger } from "firebase-functions/v2";
  * X redirects the user's browser here after they approve the OAuth consent screen.
  * The handler:
  * 1. Validates the `state` parameter by verifying the signed JWT minted by
- *    `mintOAuthState` (CSRF protection + PKCE code verifier retrieval).
+ *    `mintOAuthState` (CSRF protection), then atomically consumes the server-side
+ *    PKCE verifier stored under the state's nonce (single-use guard; the verifier
+ *    never travels on the redirect URLs).
  * 2. Exchanges the `code` parameter for tokens at the X token endpoint
  *    (`grant_type=authorization_code`).
  * 3. Stores the resulting refresh token in Secret Manager via `setRefreshToken`.
  * 4. Sets `sync_status/state.linked = true` in Firestore.
- * 5. Fire-and-forgets `runPoll` so the first bookmarks arrive within ~30 s of
- *    OAuth completion without delaying the redirect.
+ * 5. Runs `runPoll` and waits for it up to `FANOUT_BUDGET_MS` before redirecting,
+ *    so on Gen 2 (Cloud Run) — where CPU is throttled once the response is sent —
+ *    the first bookmarks are actually written rather than left to a frozen
+ *    background task. A poll that outlives the budget keeps going best-effort and
+ *    the app's own refresh picks up whatever remains.
  * 6. Redirects the browser to the deep-link URI `crumbs://graphitenerd.xyz/x-oauth-complete`
  *    on success, or `crumbs://graphitenerd.xyz/x-oauth-error?reason=<code>` on failure.
  *
@@ -32,6 +37,27 @@ const X_TOKEN_ENDPOINT = "https://api.x.com/2/oauth2/token";
 const REDIRECT_URI = "https://europe-west2-crumbs-a4fdb.cloudfunctions.net/oauthCallback";
 const DEEP_LINK_SUCCESS = "crumbs://graphitenerd.xyz/x-oauth-complete";
 const DEEP_LINK_ERROR = "crumbs://graphitenerd.xyz/x-oauth-error";
+// How long the callback waits for the first poll before redirecting (the onRequest
+// default timeout is 60 s; this leaves ample headroom for the token exchange).
+export const FANOUT_BUDGET_MS = 25_000;
+
+/**
+ * Await `work` for at most `budgetMs`; resolves `true` when it finished in time. The
+ * timer is always cleared so a fast completion never leaves a dangling handle.
+ */
+export async function awaitWithinBudget(work: Promise<unknown>, budgetMs: number): Promise<boolean> {
+  let handle: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work.then(() => true),
+      new Promise<boolean>((resolve) => {
+        handle = setTimeout(() => resolve(false), budgetMs);
+      }),
+    ]);
+  } finally {
+    if (handle) clearTimeout(handle);
+  }
+}
 
 function firstQueryValue(value: unknown): string | undefined {
   if (typeof value === "string") return value;
@@ -58,31 +84,25 @@ export const oauthCallback = onRequest(async (req, res) => {
       return;
     }
 
-    const codeVerifier = claims.cv;
-
     const { getXClientCredentials, setRefreshToken } = await import("../lib/secrets");
     const { db } = await import("../lib/admin");
     const { FieldValue } = await import("firebase-admin/firestore");
+    const { consumeCodeVerifier, InvalidPkceStateError } = await import("../lib/pkce");
 
-    // SEC-2: Make the state nonce single-use. Attempt an atomic create of a
-    // doc keyed by the nonce. If the doc already exists, .create() throws
-    // (ALREADY_EXISTS / code 6), meaning this nonce was already consumed —
-    // reject the replay. The doc TTL matches the JWT's 10-minute window; a
-    // scheduled cleanup job (or Firestore TTL policy on the `expiresAt` field)
-    // can prune stale docs, but correctness is guaranteed by the JWT expiry
-    // even without cleanup.
-    const nonceRef = db().doc(`oauth_nonces/${claims.nonce}`);
+    // Single-use nonce guard + PKCE verifier retrieval in one transaction: the
+    // verifier doc under `oauth_nonces/{nonce}` must exist for this uid, be unused
+    // and unexpired; consuming it stamps `usedAt` and deletes the verifier, so a
+    // replayed callback URL is rejected and the secret never outlives the exchange.
+    let codeVerifier: string;
     try {
-      await nonceRef.create({
-        uid: claims.uid,
-        usedAt: FieldValue.serverTimestamp(),
-        expiresAt: new Date((claims.iat + 600) * 1000),
-      });
+      codeVerifier = await consumeCodeVerifier(claims.nonce, claims.uid);
     } catch (err: unknown) {
-      const firestoreCode = (err as { code?: number }).code;
-      if (firestoreCode === 6) {
-        // ALREADY_EXISTS — nonce already consumed, replay rejected
-        logger.warn("oauth_callback_nonce_replay", { nonce: claims.nonce, uid: claims.uid });
+      if (err instanceof InvalidPkceStateError) {
+        logger.warn("oauth_callback_nonce_rejected", {
+          nonce: claims.nonce,
+          uid: claims.uid,
+          reason: err.message,
+        });
         res.status(400).send("invalid state");
         return;
       }
@@ -158,9 +178,10 @@ export const oauthCallback = onRequest(async (req, res) => {
 
     logger.info("oauth_callback_linked", { uid: claims.uid });
 
-    // Fan out to runPoll so the first bookmarks land within ~30s of OAuth
-    // completion. Fire-and-forget — the redirect is never delayed by poll
-    // latency. Errors are logged but do not affect the user-facing flow.
+    // Fan out to runPoll so the first bookmarks land before the app regains focus.
+    // Awaited up to FANOUT_BUDGET_MS: after `res.redirect` a Gen 2 instance has its
+    // CPU throttled, so a fire-and-forget poll could stall mid-run (holding the poll
+    // lease until its TTL lapses). Errors are logged and never affect the redirect.
     const fanOut = (async () => {
       try {
         const { runPoll } = await import("../lib/poll");
@@ -173,7 +194,10 @@ export const oauthCallback = onRequest(async (req, res) => {
         });
       }
     })();
-    void fanOut;
+    const completed = await awaitWithinBudget(fanOut, FANOUT_BUDGET_MS);
+    if (!completed) {
+      logger.warn("oauth_callback_fanout_poll_over_budget", { uid: claims.uid, budgetMs: FANOUT_BUDGET_MS });
+    }
 
     res.redirect(302, DEEP_LINK_SUCCESS);
   } catch (e) {

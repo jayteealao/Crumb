@@ -62,6 +62,27 @@ class TwitterOAuthCoordinatorTest {
         }
 
     @Test
+    fun handleDeepLink_beforeAnySubscriber_isReplayedToTheLateSubscriber_untilConsumed() =
+        runTest(UnconfinedTestDispatcher()) {
+            val coordinator = TwitterOAuthCoordinator(mockk(relaxed = true))
+            // The redirect lands in a fresh activity instance before any collector exists.
+            coordinator.handleDeepLink(Uri.parse("crumbs://graphitenerd.xyz/x-oauth-complete"))
+
+            val late = mutableListOf<OAuthResult>()
+            val collector = backgroundScope.launch { coordinator.results.collect { late += it } }
+            yield()
+            assertEquals(listOf<OAuthResult>(OAuthResult.Success), late)
+            collector.cancel()
+
+            coordinator.consume()
+            val afterConsume = mutableListOf<OAuthResult>()
+            val collector2 = backgroundScope.launch { coordinator.results.collect { afterConsume += it } }
+            yield()
+            assertTrue("a consumed result must not replay again, got $afterConsume", afterConsume.isEmpty())
+            collector2.cancel()
+        }
+
+    @Test
     fun handleDeepLink_unknownPath_emitsNothing() =
         runTest(UnconfinedTestDispatcher()) {
             val coordinator = TwitterOAuthCoordinator(mockk(relaxed = true))

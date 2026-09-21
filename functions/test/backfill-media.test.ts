@@ -10,6 +10,12 @@
 
 import { createFakeDb, type FakeContext } from "./fakes/firestore";
 
+// The allowlist gate has its own test (allowlist.test.ts); here it is a pass-through so
+// the handler's own behaviour is what is exercised.
+jest.mock("../src/lib/allowlist", () => ({
+  assertAllowlisted: jest.fn(async () => undefined),
+}));
+
 jest.mock("../src/lib/admin", () => ({
   db: jest.fn(),
   app: jest.fn(),

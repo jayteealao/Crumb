@@ -1,6 +1,9 @@
 package com.github.jayteealao.crumbs.db
 
+import android.content.Context
 import androidx.room.testing.MigrationTestHelper
+import androidx.sqlite.db.SupportSQLiteOpenHelper
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.github.jayteealao.crumbs.db.MIGRATION_10_11
@@ -29,6 +32,11 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
+/**
+ * Every schema migration 2→20 replayed against the exported schema JSON under Robolectric,
+ * so a broken migration fails the PR gate's `testDebugUnitTest` rather than surfacing only
+ * on a device run (this suite used to be instrumented-only and gated nothing in CI).
+ */
 @RunWith(AndroidJUnit4::class)
 class MigrationTest {
     @get:Rule
@@ -36,6 +44,8 @@ class MigrationTest {
         MigrationTestHelper(
             InstrumentationRegistry.getInstrumentation(),
             AppDatabase::class.java,
+            emptyList(),
+            AbsolutePathNamedOpenHelperFactory(InstrumentationRegistry.getInstrumentation().targetContext),
         )
 
     @Test
@@ -51,12 +61,17 @@ class MigrationTest {
             close()
         }
 
+        // MIGRATION_2_3 declared the tweet_tags FK against `tweetentity` (lower case) while
+        // 3.json records `tweetEntity`, so the v3 schema is unattainable from 2→3 alone —
+        // MIGRATION_3_4 exists precisely to rebuild the table with the right case. Validate
+        // the pair at v4; the table/index/data assertions below are what 2→3 owns.
         val db =
             helper.runMigrationsAndValidate(
                 TEST_DB,
-                3,
+                4,
                 true,
                 MIGRATION_2_3,
+                MIGRATION_3_4,
             )
 
         // Both tables were created.
@@ -218,7 +233,9 @@ class MigrationTest {
         val foundRedditIndexes = mutableSetOf<String>()
         db
             .query(
-                "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='reddit_posts'",
+                // The TEXT primary key also yields an sqlite_autoindex_* entry; only the
+                // declared indexes are under test.
+                "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='reddit_posts' AND name NOT LIKE 'sqlite_%'",
             ).use { cursor ->
                 while (cursor.moveToNext()) foundRedditIndexes += cursor.getString(0)
             }
@@ -507,9 +524,9 @@ class MigrationTest {
     fun migrate10To11_createsFtsTablesAndIndexesExistingRows() {
         // Seed v10 with one tweet and one reddit row whose text/title contain a
         // distinctive token. The migration must (a) create both FTS shadow
-        // tables, (b) rebuild them so the seeded rows are searchable
-        // immediately, and (c) install the content-sync triggers so future
-        // INSERTs into the parent tables flow through.
+        // tables and (b) install the content-sync triggers so future INSERTs into
+        // the parent tables flow through; the one-shot rebuild that makes the
+        // pre-existing rows searchable is the open callback's job (exercised below).
         helper.createDatabase(TEST_DB, 10).apply {
             execSQL(
                 """
@@ -552,6 +569,13 @@ class MigrationTest {
             expectedTables,
             foundTables,
         )
+
+        // The migration deliberately does NOT rebuild the shadow tables (an O(N)
+        // re-tokenise inside the migration transaction); the open callback runs the
+        // rebuild once per generation. Run that same statement here so the seeded rows
+        // become searchable, which is the contract the callback relies on.
+        db.execSQL("INSERT INTO tweet_fts(tweet_fts) VALUES('rebuild')")
+        db.execSQL("INSERT INTO reddit_fts(reddit_fts) VALUES('rebuild')")
 
         // MATCH query against the seeded tweet row returns it.
         db
@@ -1236,5 +1260,27 @@ class MigrationTest {
 
     private companion object {
         const val TEST_DB = "migration-test"
+    }
+}
+
+/**
+ * Room's Support driver accepts an open request only when the requested path's last
+ * `/`-segment equals the open helper's `databaseName`. Robolectric on Windows hands Room a
+ * backslash path, so that comparison never matches and every `createDatabase` throws.
+ * Reporting the absolute database path as the helper's name makes the equality hold on
+ * every host; the framework helper underneath still opens the plain-named file.
+ */
+private class AbsolutePathNamedOpenHelperFactory(
+    private val context: Context,
+) : SupportSQLiteOpenHelper.Factory {
+    private val delegate = FrameworkSQLiteOpenHelperFactory()
+
+    override fun create(configuration: SupportSQLiteOpenHelper.Configuration): SupportSQLiteOpenHelper {
+        val inner = delegate.create(configuration)
+        val absolute = configuration.name?.let { context.getDatabasePath(it).absolutePath }
+        return object : SupportSQLiteOpenHelper by inner {
+            override val databaseName: String?
+                get() = absolute ?: inner.databaseName
+        }
     }
 }

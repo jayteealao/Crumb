@@ -1,4 +1,6 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
+
+import { assertAllowlisted } from "../lib/allowlist";
 import { logger } from "firebase-functions/v2";
 
 const X_TOKEN_ENDPOINT = "https://api.x.com/2/oauth2/token";
@@ -33,6 +35,7 @@ export const migrateXToken = onCall(async (request) => {
   if (!request.auth) {
     throw new HttpsError("unauthenticated", "Sign-in required");
   }
+  await assertAllowlisted(request.auth);
 
   const data = (request.data ?? {}) as { refreshToken?: unknown };
   const refreshToken = data.refreshToken;
@@ -97,8 +100,10 @@ export const migrateXToken = onCall(async (request) => {
 
   logger.info("migrate_x_token_linked", { uid });
 
-  // Fan out to runPoll so the first server-driven bookmarks land within ~30s
-  // of migration. Fire-and-forget — the worker is not blocked by poll latency.
+  // Fan out to runPoll so the first server-driven bookmarks land before the
+  // caller's next refresh. Awaited up to FANOUT_BUDGET_MS (same rationale as
+  // oauthCallback: a Gen 2 instance is CPU-throttled once the response is sent,
+  // so a fire-and-forget poll could stall mid-run holding the poll lease).
   const fanOut = (async () => {
     try {
       const { runPoll } = await import("../lib/poll");
@@ -111,7 +116,11 @@ export const migrateXToken = onCall(async (request) => {
       });
     }
   })();
-  void fanOut;
+  const { awaitWithinBudget, FANOUT_BUDGET_MS } = await import("./oauthCallback");
+  const completed = await awaitWithinBudget(fanOut, FANOUT_BUDGET_MS);
+  if (!completed) {
+    logger.warn("migrate_x_token_fanout_poll_over_budget", { uid, budgetMs: FANOUT_BUDGET_MS });
+  }
 
   return { ok: true };
 });

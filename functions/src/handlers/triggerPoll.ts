@@ -1,5 +1,7 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 
+import { assertAllowlisted } from "../lib/allowlist";
+
 /**
  * On-demand X/Twitter bookmark poll triggered by the Android client (e.g. pull-to-refresh).
  *
@@ -22,6 +24,7 @@ export const triggerPoll = onCall(
     if (!request.auth) {
       throw new HttpsError("unauthenticated", "Sign-in required");
     }
+    await assertAllowlisted(request.auth);
     const { runPoll } = await import("../lib/poll");
     return await runPoll(request.auth.uid, { reason: "trigger" });
   },

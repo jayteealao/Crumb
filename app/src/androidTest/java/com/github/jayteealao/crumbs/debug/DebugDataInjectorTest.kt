@@ -61,13 +61,15 @@ class DebugDataInjectorTest {
         runBlocking {
             injector.run(wipe = true)
             assertEquals(5, db.tweetDao().getAllTags().size)
-            // The seed emits ids debug-tweet-{1..10}: four base tweets, then the
+            // The seed emits ids debug-tweet-{1..12}: four base tweets, then the
             // type-filter fixtures (image, video, article, thread-reply), a multi-photo
-            // tweet, and an animated_gif tweet. The DAO must return exactly those.
+            // tweet, an animated_gif tweet, and two quote tweets (available + unavailable
+            // body). The quoted BODY row is a referenced (non-bookmark) row, so it is not
+            // in this set. The DAO must return exactly those.
             val tweetIds = db.tweetDao().getAllTweetIds().toSet()
             assertEquals(
-                "Seed should insert exactly the ten debug tweets",
-                (1..10).map { "debug-tweet-$it" }.toSet(),
+                "Seed should insert exactly the twelve debug tweets",
+                (1..12).map { "debug-tweet-$it" }.toSet(),
                 tweetIds,
             )
             assertEquals("debug-tweet-1", db.tweetDao().getLatestBookmark()?.id)

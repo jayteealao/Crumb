@@ -34,7 +34,7 @@ class DatabaseModule {
                 "AppDatabase",
             ).addMigrations(*ALL_MIGRATIONS)
             .fallbackToDestructiveMigration(false)
-            .addCallback(ftsBuildCallback)
+            .addCallback(FtsRebuildCallback(context))
             .build()
 
     @Singleton
@@ -73,41 +73,33 @@ class DatabaseModule {
  *   onOpen lets it run outside any migration transaction and on a background thread that is
  *   not time-bounded by SQLite.
  *
- * Guard logic:
- *   The callback checks whether tweet_fts is empty while tweetEntity is non-empty (and
- *   likewise for reddit_fts / reddit_posts). This is the exact state the DB is in immediately
- *   after the v11 migration creates the empty virtual tables — the triggers maintain
- *   consistency thereafter, so the condition is only true once per install/upgrade.
- *   On subsequent opens both FTS tables are non-empty (or the parent is empty too), so the
- *   execSQL calls are skipped entirely.
+ * Guard logic — a persisted one-shot flag, NOT a row-count comparison:
+ *   `tweet_fts` / `reddit_fts` are EXTERNAL-CONTENT FTS4 tables (`content=…`). A non-MATCH
+ *   `SELECT COUNT(*)` on such a table is answered from the CONTENT table, so it always equals
+ *   the parent's row count and can never read 0 while the parent is non-empty — the old
+ *   "FTS empty while parent non-empty" guard was therefore never true and migrated installs
+ *   kept an empty index (search returned nothing for pre-upgrade bookmarks). The rebuild is
+ *   now run unconditionally exactly once per install generation, stamped in SharedPreferences;
+ *   on a fresh install both parents are empty and the rebuild is a no-op. Bump
+ *   [FtsRebuildCallback.GENERATION] to force another one-time rebuild after a tokenizer/schema
+ *   change.
  */
-private val ftsBuildCallback =
-    object : RoomDatabase.Callback() {
-        override fun onOpen(db: SupportSQLiteDatabase) {
-            // Rebuild tweet_fts if the parent table has rows but FTS is empty.
-            val tweetParentCount =
-                db.query("SELECT COUNT(*) FROM `tweetEntity`").use { c ->
-                    if (c.moveToFirst()) c.getLong(0) else 0L
-                }
-            val tweetFtsCount =
-                db.query("SELECT COUNT(*) FROM `tweet_fts`").use { c ->
-                    if (c.moveToFirst()) c.getLong(0) else 0L
-                }
-            if (tweetParentCount > 0 && tweetFtsCount == 0L) {
-                db.execSQL("INSERT INTO `tweet_fts`(`tweet_fts`) VALUES('rebuild')")
-            }
-
-            // Rebuild reddit_fts if the parent table has rows but FTS is empty.
-            val redditParentCount =
-                db.query("SELECT COUNT(*) FROM `reddit_posts`").use { c ->
-                    if (c.moveToFirst()) c.getLong(0) else 0L
-                }
-            val redditFtsCount =
-                db.query("SELECT COUNT(*) FROM `reddit_fts`").use { c ->
-                    if (c.moveToFirst()) c.getLong(0) else 0L
-                }
-            if (redditParentCount > 0 && redditFtsCount == 0L) {
-                db.execSQL("INSERT INTO `reddit_fts`(`reddit_fts`) VALUES('rebuild')")
-            }
-        }
+internal class FtsRebuildCallback(
+    private val context: Context,
+) : RoomDatabase.Callback() {
+    override fun onOpen(db: SupportSQLiteDatabase) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (prefs.getInt(KEY_GENERATION, 0) >= GENERATION) return
+        db.execSQL("INSERT INTO `tweet_fts`(`tweet_fts`) VALUES('rebuild')")
+        db.execSQL("INSERT INTO `reddit_fts`(`reddit_fts`) VALUES('rebuild')")
+        prefs.edit().putInt(KEY_GENERATION, GENERATION).apply()
     }
+
+    companion object {
+        const val PREFS = "fts_rebuild"
+        const val KEY_GENERATION = "generation"
+
+        /** Increment to force a one-time FTS rebuild on every install at next DB open. */
+        const val GENERATION = 1
+    }
+}

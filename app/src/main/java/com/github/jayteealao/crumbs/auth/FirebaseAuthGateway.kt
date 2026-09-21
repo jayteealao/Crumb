@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.work.WorkManager
+import com.github.jayteealao.crumbs.db.AppDatabase
 import com.github.jayteealao.crumbs.sync.MediaBackfillWorker
 import com.github.jayteealao.crumbs.sync.TwitterSyncWorker
 import com.github.jayteealao.twitter.data.TwitterSyncEnqueuer
@@ -14,10 +15,12 @@ import com.google.firebase.auth.FirebaseAuthUserCollisionException
 import com.google.firebase.auth.GoogleAuthProvider
 import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -31,6 +34,9 @@ class FirebaseAuthGateway
         // Lazy because TwitterSyncEnqueuerImpl injects AuthGateway — without
         // Lazy this would be a circular construction cycle at Hilt graph init.
         private val twitterSyncEnqueuer: Lazy<TwitterSyncEnqueuer>,
+        // Lazy so the gateway (constructed at Hilt graph init) never opens the database
+        // eagerly; it is only touched on sign-out.
+        private val database: Lazy<AppDatabase>,
     ) : AuthGateway {
         // AuthStateListener is registered for the process lifetime. The gateway is
         // a Singleton, so there is no teardown — by design.
@@ -101,7 +107,21 @@ class FirebaseAuthGateway
                         .getInstance(appContext)
                         .cancelUniqueWork(TwitterSyncWorker.uniqueName(uid))
                 }.onFailure { Timber.w(it, "cancel sync work on signout failed") }
+                runCatching {
+                    WorkManager
+                        .getInstance(appContext)
+                        .cancelUniqueWork(MediaBackfillWorker.UNIQUE_NAME)
+                }.onFailure { Timber.w(it, "cancel backfill work on signout failed") }
             }
+            // Wipe the local bookmark corpus. None of the Room tables (tweetEntity,
+            // tweet_tags, deleted_bookmarks, reddit_posts, sync_progress, …) are keyed by
+            // uid, so without this a different account signing in on the same device
+            // would see, search, count and tag the previous account's bookmarks alongside
+            // its own — and a server-side account deletion would leave the data on disk.
+            // The next sign-in's cold-start sync rebuilds the corpus from Firestore.
+            runCatching {
+                withContext(Dispatchers.IO) { database.get().clearAllTables() }
+            }.onFailure { Timber.w(it, "clearAllTables on signout failed") }
             // Drop any cached Credential Manager state so the next sign-in re-asks
             // for account selection instead of silently returning the same account.
             runCatching {

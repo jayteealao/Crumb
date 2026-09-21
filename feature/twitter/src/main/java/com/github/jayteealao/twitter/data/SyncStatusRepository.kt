@@ -23,7 +23,9 @@ import javax.inject.Singleton
  * rapid foreground transitions do not hammer Firestore.
  *
  * On offline or timeout the last good value is retained; `null` only means the
- * doc has not been read yet for the current user.
+ * doc has not been read yet for the current user. The very first refresh of a
+ * process seeds the value from Firestore's local cache before the server read so
+ * the feed gate does not wait on a network round-trip (or stay closed offline).
  */
 @Singleton
 class SyncStatusRepository
@@ -64,16 +66,25 @@ class SyncStatusRepository
                 if (!force && isWithinThrottle()) {
                     return@withLock _flow.value
                 }
+                // Time-to-content must not wait on the network: until the first server
+                // answer the feed gate (`linked`) is unknown and the route shows the
+                // CONNECT empty state — even offline, over a fully cached Room corpus.
+                // Seed the last-known value from Firestore's local cache (fast, no
+                // network) and let the server read below merely update it. The throttle
+                // clock is NOT touched so the authoritative read still happens.
+                if (_flow.value == null) {
+                    runCatching {
+                        withTimeout(CACHE_READ_TIMEOUT_MS) {
+                            statusDoc(uid).get(Source.CACHE).await()
+                        }
+                    }.onSuccess { cached ->
+                        if (cached.exists()) _flow.value = parse(cached.data)
+                    }.onFailure { Timber.d("sync_status cache miss (first run?): ${it.message}") }
+                }
                 try {
                     val snapshot =
                         withTimeout(READ_TIMEOUT_MS) {
-                            firestore
-                                .collection("users")
-                                .document(uid)
-                                .collection("sync_status")
-                                .document("state")
-                                .get(Source.SERVER)
-                                .await()
+                            statusDoc(uid).get(Source.SERVER).await()
                         }
                     val parsed = parse(snapshot.data)
                     _flow.value = parsed
@@ -88,6 +99,13 @@ class SyncStatusRepository
                 }
             }
         }
+
+        private fun statusDoc(uid: String) =
+            firestore
+                .collection("users")
+                .document(uid)
+                .collection("sync_status")
+                .document("state")
 
         private fun isWithinThrottle(): Boolean {
             val now = System.currentTimeMillis()
@@ -120,5 +138,6 @@ class SyncStatusRepository
         companion object {
             const val THROTTLE_MS = 5_000L
             private const val READ_TIMEOUT_MS = 8_000L
+            private const val CACHE_READ_TIMEOUT_MS = 1_500L
         }
     }

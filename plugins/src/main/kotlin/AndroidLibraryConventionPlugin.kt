@@ -18,8 +18,7 @@ import org.jetbrains.kotlin.gradle.dsl.KotlinAndroidProjectExtension
  *     consuming module — kotlin.android OR kotlin.plugin.compose)
  *
  * What the consuming module must still declare:
- *   - The Kotlin plugin (id 'org.jetbrains.kotlin.android' or
- *     id 'org.jetbrains.kotlin.plugin.compose')
+ *   - The Compose compiler plugin when it composes (id 'org.jetbrains.kotlin.plugin.compose')
  *   - android.namespace
  *   - Any module-specific dependencies
  *
@@ -45,6 +44,13 @@ class AndroidLibraryConventionPlugin : Plugin<Project> {
                     sourceCompatibility = JavaVersion.VERSION_17
                     targetCompatibility = JavaVersion.VERSION_17
                 }
+            }
+
+            // AGP's built-in Kotlin registers the `kotlin` extension when the library
+            // plugin is applied, so a module that declares no Kotlin plugin of its own
+            // (plain Hilt/Room modules) still gets the JVM 17 target here.
+            extensions.findByType(KotlinAndroidProjectExtension::class.java)?.compilerOptions {
+                jvmTarget.set(JvmTarget.JVM_17)
             }
 
             // Configure jvmTarget for whichever Kotlin plugin the module declares.

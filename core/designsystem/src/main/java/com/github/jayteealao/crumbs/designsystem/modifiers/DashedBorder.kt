@@ -1,7 +1,7 @@
 package com.github.jayteealao.crumbs.designsystem.modifiers
 
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -16,7 +16,7 @@ import androidx.compose.ui.unit.dp
 import com.github.jayteealao.crumbs.designsystem.theme.CrumbsSpacing
 
 // Modifier.border() does not accept a PathEffect, so dashed borders are drawn
-// manually via drawWithContent + drawPath with PathEffect.dashPathEffect.
+// manually via drawWithCache + drawPath with PathEffect.dashPathEffect.
 // Used by CrumbsButton Ghost variant, CrumbsBookmarkCard footer divider, and
 // CrumbsTagChip add-tag underline.
 fun Modifier.dashedBorder(
@@ -26,8 +26,10 @@ fun Modifier.dashedBorder(
     gapDp: Dp = CrumbsSpacing.dashGap,
     shape: Shape? = null,
 ): Modifier =
-    this.drawWithContent {
-        drawContent()
+    // drawWithCache: the PathEffect, dash array and outline Path are built once per
+    // size/density change and reused on every draw instead of being reallocated on
+    // each invalidation of every card.
+    this.drawWithCache {
         val strokePx = width.toPx()
         val dashPx = dashLengthDp.toPx()
         val gapPx = gapDp.toPx()
@@ -39,11 +41,11 @@ fun Modifier.dashedBorder(
                         .Rect(Offset.Zero, size),
                 )
             }
-        drawPath(
-            path = path,
-            color = color,
-            style = Stroke(width = strokePx, cap = StrokeCap.Butt, pathEffect = effect),
-        )
+        val stroke = Stroke(width = strokePx, cap = StrokeCap.Butt, pathEffect = effect)
+        onDrawWithContent {
+            drawContent()
+            drawPath(path = path, color = color, style = stroke)
+        }
     }
 
 // Modifier.dashedDivider — single horizontal dashed line of the given height.
@@ -54,21 +56,25 @@ fun Modifier.dashedDivider(
     dashLengthDp: Dp = 4.dp,
     gapDp: Dp = CrumbsSpacing.dashGap,
 ): Modifier =
-    this.drawWithContent {
-        drawContent()
+    this.drawWithCache {
         val strokePx = strokeWidth.toPx()
         val dashPx = dashLengthDp.toPx()
         val gapPx = gapDp.toPx()
         val effect = PathEffect.dashPathEffect(floatArrayOf(dashPx, gapPx), 0f)
         val y = size.height / 2f
-        drawLine(
-            color = color,
-            start = Offset(0f, y),
-            end = Offset(size.width, y),
-            strokeWidth = strokePx,
-            pathEffect = effect,
-            cap = StrokeCap.Butt,
-        )
+        val start = Offset(0f, y)
+        val end = Offset(size.width, y)
+        onDrawWithContent {
+            drawContent()
+            drawLine(
+                color = color,
+                start = start,
+                end = end,
+                strokeWidth = strokePx,
+                pathEffect = effect,
+                cap = StrokeCap.Butt,
+            )
+        }
     }
 
 private fun Shape.toBorderPath(

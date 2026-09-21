@@ -1,6 +1,9 @@
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { logger } from "firebase-functions/v2";
 
+/** Users polled in parallel per scheduled run (see the fan-out note in the handler). */
+const POLL_CONCURRENCY = 4;
+
 /**
  * Scheduled twice-daily X/Twitter bookmark poll for all linked users.
  *
@@ -40,16 +43,29 @@ export const dailyPoll = onSchedule(
       .where("linked", "==", true)
       .get();
 
-    for (const doc of linkedSnap.docs) {
-      const uid = doc.ref.parent.parent?.id;
-      if (!uid) continue;
-      try {
-        const result = await runPoll(uid, { reason: "scheduled" });
-        logger.info("daily_poll_user_completed", { uid, result });
-      } catch (e) {
-        logger.error("daily_poll_user_failed", { uid, code: (e as Error).message });
+    // Fan users out with bounded concurrency. Strictly sequential polling let a few
+    // slow or rate-limited users (each page can back off up to 60 s) starve the tail
+    // of the linked-user list — the same users, every run — inside the 540 s budget.
+    // Per-user leases in runPoll already serialise work per uid; the bound keeps the
+    // shared X quota and the instance's sockets from being saturated.
+    const uids = linkedSnap.docs
+      .map((doc) => doc.ref.parent.parent?.id)
+      .filter((uid): uid is string => Boolean(uid));
+    let next = 0;
+    const worker = async (): Promise<void> => {
+      while (next < uids.length) {
+        const uid = uids[next++];
+        try {
+          const result = await runPoll(uid, { reason: "scheduled" });
+          logger.info("daily_poll_user_completed", { uid, result });
+        } catch (e) {
+          logger.error("daily_poll_user_failed", { uid, code: (e as Error).message });
+        }
       }
-    }
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(POLL_CONCURRENCY, uids.length) }, () => worker()),
+    );
 
     logger.info("daily_poll_completed", { userCount: linkedSnap.docs.length });
   },

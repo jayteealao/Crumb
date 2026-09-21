@@ -247,11 +247,5 @@ class TweetDaoThreadCountTest {
 
             val hits = db.tweetFtsDao().search("text").first()
             assertEquals(mapOf("root" to 2, "reply" to 2, "plain" to 1), hits.associate { it.tweet.id to it.threadCount })
-
-            val legacy =
-                dao.getTweets().load(
-                    PagingSource.LoadParams.Refresh(key = null, loadSize = 50, placeholdersEnabled = false),
-                ) as PagingSource.LoadResult.Page
-            assertEquals(mapOf("root" to 2, "reply" to 2, "plain" to 1), legacy.data.associate { it.tweet.id to it.threadCount })
         }
 }

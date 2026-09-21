@@ -28,7 +28,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -106,6 +105,26 @@ fun CrumbsBookmarkCard(
     onQuoteClick: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    // One content lambda for both hosts, so a new card parameter is threaded through
+    // a single call site; only the pending-delete host wraps it in a swipe box.
+    val content: @Composable (Modifier) -> Unit = { contentModifier ->
+        BookmarkCardContent(
+            bookmark = bookmark,
+            onCardClick = onCardClick,
+            onLongPress = onLongPress,
+            index = index,
+            isExpanded = isExpanded,
+            invertIndex = invertIndex,
+            indexOverride = indexOverride,
+            onImageClick = onImageClick,
+            videoPlayer = videoPlayer,
+            onVideoPlay = onVideoPlay,
+            onVideoExpand = onVideoExpand,
+            onLinkClick = onLinkClick,
+            onQuoteClick = onQuoteClick,
+            modifier = contentModifier,
+        )
+    }
     if (bookmark.pendingDelete) {
         val dismissState =
             rememberSwipeToDismissBoxState(
@@ -132,39 +151,10 @@ fun CrumbsBookmarkCard(
             modifier = modifier.testTag("bookmark-card-pending-${bookmark.id}"),
             backgroundContent = {},
         ) {
-            BookmarkCardContent(
-                bookmark = bookmark,
-                onCardClick = onCardClick,
-                onLongPress = onLongPress,
-                index = index,
-                isExpanded = isExpanded,
-                invertIndex = invertIndex,
-                indexOverride = indexOverride,
-                onImageClick = onImageClick,
-                videoPlayer = videoPlayer,
-                onVideoPlay = onVideoPlay,
-                onVideoExpand = onVideoExpand,
-                onLinkClick = onLinkClick,
-                onQuoteClick = onQuoteClick,
-            )
+            content(Modifier)
         }
     } else {
-        BookmarkCardContent(
-            bookmark = bookmark,
-            onCardClick = onCardClick,
-            onLongPress = onLongPress,
-            index = index,
-            isExpanded = isExpanded,
-            invertIndex = invertIndex,
-            indexOverride = indexOverride,
-            onImageClick = onImageClick,
-            videoPlayer = videoPlayer,
-            onVideoPlay = onVideoPlay,
-            onVideoExpand = onVideoExpand,
-            onLinkClick = onLinkClick,
-            onQuoteClick = onQuoteClick,
-            modifier = modifier,
-        )
+        content(modifier)
     }
 }
 
@@ -623,7 +613,7 @@ private fun TwitterCardBody(
             buildBodyAnnotatedString(
                 text = bookmark.previewText,
                 textLinks = bookmark.textLinks,
-                accentColor = Color(0xFF_FF5A1F),
+                accentColor = colors.accent,
                 onLinkClick = onLinkClick,
             ),
         style = typography.bodyMono,
@@ -683,7 +673,7 @@ private fun RedditCardBody(
             buildBodyAnnotatedString(
                 text = bookmark.previewText,
                 textLinks = bookmark.textLinks,
-                accentColor = Color(0xFF_FF5A1F),
+                accentColor = colors.accent,
                 onLinkClick = onLinkClick,
             ),
         style = typography.bodyMono,

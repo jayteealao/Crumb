@@ -35,6 +35,8 @@ import com.github.jayteealao.crumbs.data.SnackbarBus
 import com.github.jayteealao.crumbs.data.SnackbarEvent
 import com.github.jayteealao.crumbs.data.SyncErrorBus
 import com.github.jayteealao.crumbs.data.SyncErrorEvent
+import com.github.jayteealao.crumbs.data.shareUrl
+import com.github.jayteealao.crumbs.designsystem.components.BookmarkAction
 import com.github.jayteealao.crumbs.designsystem.components.BookmarkActionsOverlay
 import com.github.jayteealao.crumbs.designsystem.components.BottomNavTab
 import com.github.jayteealao.crumbs.designsystem.components.rememberLongPressState
@@ -133,7 +135,7 @@ fun HomeRoute(
     val redditAllTags by redditViewModel.allTags.collectAsStateWithLifecycle()
     // Per-bookmark tags for the long-press overlay's CURRENT TAGS row, one map per source.
     val twitterTagsMap by bookmarksViewModel.tagsForTweet.collectAsStateWithLifecycle()
-    val redditTagsMap by redditViewModel.tagsForTweet.collectAsStateWithLifecycle()
+    val redditTagsMap by redditViewModel.tagsForItem.collectAsStateWithLifecycle()
 
     // Reconnect banner reflects sync_status.linked from the server doc; takes
     // precedence over the legacy 401 banner because the new server-driven
@@ -411,29 +413,28 @@ fun HomeRoute(
                     // Dismiss the overlay before running the action so it doesn't linger
                     // on screen behind the launched intent / completed mutation.
                     lps.dismiss()
-                    when (action.id) {
-                        "open" -> {
-                            Timber.d("Home long-press: OPEN")
-                            val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(b.sourceUrl))
-                            context.startActivity(intent)
+                    when (action) {
+                        BookmarkAction.Tag -> {
+                            Unit
                         }
 
-                        "share" -> {
+                        // handled inside the overlay (tag editor)
+                        BookmarkAction.Open -> {
+                            Timber.d("Home long-press: OPEN")
+                            openExternal(context, b.sourceUrl)
+                        }
+
+                        BookmarkAction.Share -> {
                             Timber.d("Home long-press: SHARE")
-                            val shareIntent =
-                                Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, b.sourceUrl)
-                                }
                             val chooserTitle =
                                 when (b.source) {
                                     BookmarkSource.Twitter -> "Share tweet"
                                     BookmarkSource.Reddit -> "Share post"
                                 }
-                            context.startActivity(Intent.createChooser(shareIntent, chooserTitle))
+                            shareUrl(context, b.sourceUrl, chooserTitle)
                         }
 
-                        "delete" -> {
+                        BookmarkAction.Delete -> {
                             Timber.d("Home long-press: DELETE")
                             when (b.source) {
                                 BookmarkSource.Twitter -> bookmarksViewModel.softDelete(b.id)

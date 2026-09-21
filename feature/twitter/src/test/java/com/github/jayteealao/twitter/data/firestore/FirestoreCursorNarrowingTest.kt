@@ -35,6 +35,26 @@ class FirestoreCursorNarrowingTest {
     }
 
     @Test
+    fun partialHead_keepsPriorWatermark_everywhere() {
+        // A truncated head walk (page timeout / safety cap) stopped at 400 without reaching the
+        // prior watermark 350: advancing to 500 would skip every doc in (350, 400) forever.
+        val head = listOf(doc("h1", 500, "c5"), doc("h2", 400, "c4"))
+        val tail = listOf(doc("t1", 100, "c1"))
+        val prior = SyncCursor(incrementalWatermarkMillis = 350)
+        val plans = planNarrowedSync(head, tail, prior, emptySet(), emptySet(), headComplete = false)
+        plans.forEach { assertEquals(350L, it.cursor.incrementalWatermarkMillis) }
+        // Fetch work is unaffected — only the watermark is held back.
+        assertEquals(listOf("h1", "h2", "t1"), plans.allFetchedIds())
+    }
+
+    @Test
+    fun partialHead_withNullPrior_leavesWatermarkNull() {
+        val head = listOf(doc("h1", 500, "c5"))
+        val plans = planNarrowedSync(head, emptyList(), SyncCursor(), emptySet(), emptySet(), headComplete = false)
+        assertEquals(null, plans.terminal().cursor.incrementalWatermarkMillis)
+    }
+
+    @Test
     fun nullPriorWatermark_seedsFromHeadTop() {
         val head = listOf(doc("h1", 500, "c5"), doc("h2", 400, "c4"))
         val plans = planNarrowedSync(head, emptyList(), SyncCursor(), emptySet(), emptySet())

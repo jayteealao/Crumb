@@ -74,10 +74,14 @@ data class Bookmark(
     // Bookmarked tweets in the conversation, this one included (Twitter only; 1 for
     // Reddit). The card renders `threadCount - 1` as "↳ + N MORE".
     val threadCount: Int = 1,
-    val threadExpanded: Boolean = false,
     // Status fields
     val isDeleted: Boolean = false, // Original source deleted/unavailable
-    val isRead: Boolean = false, // User has opened this
+    // True for a Twitter row synced before the server began stamping `retrievedAt`
+    // (the pre-cutover corpus). Drives the one-shot on-view legacy repairs (media /
+    // link re-fetch) so they never fire for rows the current sync already hydrated
+    // in full — a text-only tweet is text-only, not "missing media". Always false for
+    // Reddit.
+    val isLegacyRow: Boolean = false,
     // Server-side flag from daily-poll: X has removed this bookmark and the
     // user has not yet confirmed/cancelled. Drives strikethrough rendering
     // and swipe affordances on Twitter rows; always `false` for Reddit.

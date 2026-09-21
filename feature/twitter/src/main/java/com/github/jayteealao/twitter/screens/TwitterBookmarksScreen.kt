@@ -1,6 +1,5 @@
 package com.github.jayteealao.twitter.screens
 
-import android.content.Intent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,7 +31,7 @@ import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
-import com.github.jayteealao.crumbs.designsystem.components.CrumbsBookmarkCard
+import com.github.jayteealao.crumbs.data.openExternalUrl
 import com.github.jayteealao.crumbs.designsystem.components.CrumbsButton
 import com.github.jayteealao.crumbs.designsystem.components.CrumbsImageViewer
 import com.github.jayteealao.crumbs.designsystem.components.CrumbsVideoViewer
@@ -40,9 +39,7 @@ import com.github.jayteealao.crumbs.designsystem.components.EmptyState
 import com.github.jayteealao.crumbs.designsystem.components.LoadingCard
 import com.github.jayteealao.crumbs.designsystem.theme.CrumbsTheme
 import com.github.jayteealao.crumbs.models.Bookmark
-import com.github.jayteealao.crumbs.models.ContentType
 import com.github.jayteealao.twitter.models.TweetData
-import timber.log.Timber
 import com.github.jayteealao.twitter.data.toBookmark as toBookmarkImpl
 
 @androidx.compose.runtime.Immutable
@@ -62,7 +59,6 @@ data class TwitterBookmarksUiState(
  * @param onOpenDetail Called with the [Bookmark] when the user taps a bookmark card; the host opens
  *   the in-app tweet detail.
  * @param onLongPress Called with the [Bookmark] and screen-space anchor on long-press for the action overlay.
- * @param onLoadTags Called with a single tweet id to lazily load its tags (legacy single-item path).
  * @param onLoadTagsForIds Called with a batch of tweet ids when a new page snapshot is visible.
  * @param onRefresh Called when the user pulls to refresh; triggers a server-side bookmark poll.
  * @param onConnectClick Called when the user taps the connect CTA in the logged-out empty state.
@@ -95,7 +91,6 @@ fun TwitterBookmarksScreen(
     pagedBookmarks: LazyPagingItems<TweetData>?,
     onOpenDetail: (Bookmark) -> Unit,
     onLongPress: (Bookmark, Offset) -> Unit,
-    onLoadTags: (String) -> Unit,
     onLoadTagsForIds: (List<String>) -> Unit,
     onRefresh: () -> Unit,
     onConnectClick: () -> Unit,
@@ -193,64 +188,27 @@ fun TwitterBookmarksScreen(
                         val id = tweetData.tweet.id
                         val tags = uiState.tagsMap[id] ?: emptyList()
                         val bookmark = remember(tweetData, tags) { tweetData.toBookmark(tags) }
-                        // Legacy media re-fetch (per AC): a media-less card — or a video
-                        // card whose stream variants never synced (column added empty for
-                        // the legacy corpus) — scrolling into view asks the data layer to
-                        // re-pull this tweet's media. The ViewModel dedupes attempts per
-                        // session; on success Room's InvalidationTracker re-emits this card,
-                        // so the retry-on-revisit is automatic. On failure it stays text-only.
-                        val needsMediaRefetch =
-                            (bookmark.imageUrls.isEmpty() && bookmark.videoUrl == null) ||
-                                (bookmark.contentType == ContentType.Video && bookmark.videoVariants.isEmpty())
-                        if (needsMediaRefetch) {
-                            LaunchedEffect(id) { onRequestMediaRefetch(id) }
-                        }
-                        // Legacy link re-fetch: an external-looking tweet (text carries a URL) that
-                        // has no resolved link entity yet — its server-enriched url row may have
-                        // landed since this tweet was first synced. One attempt per tweet per session
-                        // (deduped in the VM); on success the url row populates and the card re-emits
-                        // as a Link with a preview. Bounded to non-media cards so image/video tweets
-                        // that also contain a link are not re-pulled here.
-                        val needsLinkRefetch =
-                            bookmark.linkUrl == null &&
-                                bookmark.contentType != ContentType.Image &&
-                                bookmark.contentType != ContentType.Video &&
-                                bookmark.previewText.contains("http")
-                        if (needsLinkRefetch) {
-                            LaunchedEffect("link-$id") { onRequestLinkRefetch(id) }
-                        }
-                        // Legacy quote re-fetch: the tweet references a quote (quotedTweetId
-                        // set) but its body never landed (quotedText null → "unavailable").
-                        // The server may have written the body since this tweet was synced.
-                        // One attempt per tweet per session (deduped in the VM); on success
-                        // the quoted body lands and the card re-emits with the quote.
-                        val needsQuoteRefetch = bookmark.quotedTweetId != null && bookmark.quotedText == null
-                        if (needsQuoteRefetch) {
-                            LaunchedEffect("quote-$id") { onRequestQuoteRefetch(id) }
-                        }
-                        // Bind the shared player to this card only when it is the single
-                        // active video AND the full-screen viewer is closed, so exactly one
-                        // surface holds the player at a time.
-                        val cardPlayer = if (!videoViewerOpen && id == activeVideoId) videoPlayer else null
-                        CrumbsBookmarkCard(
+                        // Legacy repair effects, player binding and the card call are shared
+                        // with the All tab's Twitter section via TwitterFeedCard.
+                        TwitterFeedCard(
                             bookmark = bookmark,
-                            onCardClick = { onOpenDetail(bookmark) },
+                            onCardClick = onOpenDetail,
                             onLongPress = onLongPress,
-                            onConfirmDeletePending = onConfirmDeletePending,
-                            onCancelDeletePending = onCancelDeletePending,
-                            // Show the bookmark's DB rowid (zero-padded) in the index
-                            // strip instead of the default "000". `%03d` is min-width,
-                            // so rowids above 999 render in full (e.g. 1234), untruncated.
-                            indexOverride = "%03d".format(bookmark.dbNumber),
                             onImageClick = { tappedIndex ->
                                 imageViewer = ImageViewerTarget(bookmark.imageUrls, tappedIndex)
                             },
                             onLinkClick = onLinkClick,
                             onQuoteClick = onQuoteClick,
-                            videoPlayer = cardPlayer,
-                            onVideoPlay = { onVideoPlay(bookmark) },
-                            onVideoExpand = { onVideoExpand(bookmark) },
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                            onRequestMediaRefetch = onRequestMediaRefetch,
+                            onRequestLinkRefetch = onRequestLinkRefetch,
+                            onRequestQuoteRefetch = onRequestQuoteRefetch,
+                            videoPlayer = videoPlayer,
+                            activeVideoId = activeVideoId,
+                            videoViewerOpen = videoViewerOpen,
+                            onVideoPlay = onVideoPlay,
+                            onVideoExpand = onVideoExpand,
+                            onConfirmDeletePending = onConfirmDeletePending,
+                            onCancelDeletePending = onCancelDeletePending,
                         )
                     }
                 }
@@ -383,7 +341,6 @@ fun TwitterBookmarksRoute(
         pagedBookmarks = if (loggedIn) pagedBookmarks else null,
         onOpenDetail = { bookmark -> onOpenDetail(bookmark.id) },
         onLongPress = onLongPress,
-        onLoadTags = { id -> bookmarksViewModel.loadTagsForTweet(id) },
         onLoadTagsForIds = { ids -> bookmarksViewModel.loadTagsForItems(ids) },
         onRefresh = { bookmarksViewModel.refresh() },
         // Server-side OAuth: navigate to the dedicated CONNECTX route so the
@@ -397,24 +354,12 @@ fun TwitterBookmarksRoute(
         // (not Custom Tabs, per the AC). CATEGORY_BROWSABLE + an ActivityNotFound
         // guard mirror the standard external-link launch; the whole-card tap opens
         // the in-app tweet detail via onOpenDetail above.
-        onLinkClick = { url ->
-            val intent =
-                Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
-                    .addCategory(Intent.CATEGORY_BROWSABLE)
-            runCatching { context.startActivity(intent) }
-                .onFailure { Timber.w(it, "No browser to open link: $url") }
-        },
+        onLinkClick = { url -> openExternalUrl(context, url) },
         onRequestLinkRefetch = { id -> bookmarksViewModel.refetchLinksIfMissing(id) },
         // Quoted sub-card tap → open the quoted tweet's permalink in the EXTERNAL
         // browser (mirrors onLinkClick); the whole-card tap opens the in-app tweet detail
         // via onOpenDetail above. The non-consuming gesture in the card routes them apart.
-        onQuoteClick = { url ->
-            val intent =
-                Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
-                    .addCategory(Intent.CATEGORY_BROWSABLE)
-            runCatching { context.startActivity(intent) }
-                .onFailure { Timber.w(it, "No browser to open quoted tweet: $url") }
-        },
+        onQuoteClick = { url -> openExternalUrl(context, url) },
         onRequestQuoteRefetch = { id -> bookmarksViewModel.refetchQuotesIfMissing(id) },
         videoPlayer = bookmarksViewModel.player,
         activeVideoId = activeVideoId,
@@ -443,7 +388,6 @@ private fun PreviewTwitterEmptyLight() {
             pagedBookmarks = null,
             onOpenDetail = {},
             onLongPress = { _, _ -> },
-            onLoadTags = {},
             onLoadTagsForIds = {},
             onRefresh = {},
             onConnectClick = {},
@@ -460,7 +404,6 @@ private fun PreviewTwitterEmptyDark() {
             pagedBookmarks = null,
             onOpenDetail = {},
             onLongPress = { _, _ -> },
-            onLoadTags = {},
             onLoadTagsForIds = {},
             onRefresh = {},
             onConnectClick = {},

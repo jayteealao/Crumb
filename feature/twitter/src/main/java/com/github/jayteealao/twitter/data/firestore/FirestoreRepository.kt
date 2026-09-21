@@ -2,6 +2,7 @@ package com.github.jayteealao.twitter.data.firestore
 
 import com.github.jayteealao.twitter.models.TweetEntities
 import com.github.jayteealao.twitter.models.TweetEntity
+import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.AggregateSource
 import com.google.firebase.firestore.CollectionReference
@@ -14,6 +15,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
@@ -58,6 +61,14 @@ class FirestoreRepository
 
             // Per-sub-collection timeout: one slow collection cannot starve the others.
             private const val SUB_FETCH_TIMEOUT_MS = 30_000L
+
+            // How many enumerated docs keep their parsed tweet body in memory for the batch
+            // fetch. The enumeration already downloaded every body (Firestore has no
+            // client-side projection), so re-reading them by `whereIn` was a second full
+            // download of the corpus on a cold start. Capped so a 10k-tweet cold start holds
+            // a few MB of bodies, not the whole corpus; ids past the cap fall back to the
+            // per-batch read.
+            private const val PREFETCH_BODY_CAP = 2_000
 
             // Enumeration page-read timeout: a stalled Firestore socket during the
             // head/tail page walks cannot freeze the run indefinitely.  Chosen to be
@@ -201,6 +212,16 @@ class FirestoreRepository
                 }
             }
 
+        /**
+         * A head enumeration result: the docs read + whether the walk provably reached the
+         * prior watermark (or the end of the collection). A partial walk must not advance
+         * the watermark — see [enumerateIncrementalHead].
+         */
+        private data class HeadEnumeration(
+            val docs: List<CursorDoc>,
+            val complete: Boolean,
+        )
+
         /** A tail enumeration result: the docs read + whether the backfill floor was reached. */
         private data class TailEnumeration(
             val docs: List<CursorDoc>,
@@ -220,7 +241,7 @@ class FirestoreRepository
          * NO new composite index (single-field `retrievedAt` is auto-indexed). `get(Source.SERVER)`
          * pins server-authoritative ordering so a resumed cursor never reads off a stale cache.
          */
-        private suspend fun enumerateIncrementalHead(watermarkMillis: Long?): List<CursorDoc> =
+        private suspend fun enumerateIncrementalHead(watermarkMillis: Long?): HeadEnumeration =
             withContext(Dispatchers.IO) {
                 val uid = requireUid()
                 try {
@@ -229,10 +250,25 @@ class FirestoreRepository
                     var safetyHops = 0
                     var docsRead = 0
                     var reachedWatermark = false
+                    // True only when the walk provably covered everything above the watermark:
+                    // it met the watermark, or the collection ran out. A page timeout or a
+                    // safety-cap stop leaves it false so the planner keeps the PRIOR watermark
+                    // (advancing it past un-walked docs would skip them forever — the tail
+                    // never revisits them once it has reached its floor).
+                    var complete = false
                     while (!reachedWatermark && docsRead < MAX_BOOKMARK_READ && safetyHops < MAX_PAGE_HOPS) {
                         val pageQuery =
                             tweetsCol(uid)
-                                .orderBy("retrievedAt", com.google.firebase.firestore.Query.Direction.DESCENDING)
+                                // Server-side narrowing: a steady-state run with nothing new
+                                // reads zero docs instead of a full READ_PAGE_SIZE page. Same
+                                // single-field index; the client-side stop below stays as the guard.
+                                .let { q ->
+                                    if (watermarkMillis != null) {
+                                        q.whereGreaterThan("retrievedAt", Timestamp(java.util.Date(watermarkMillis)))
+                                    } else {
+                                        q
+                                    }
+                                }.orderBy("retrievedAt", com.google.firebase.firestore.Query.Direction.DESCENDING)
                                 .let { q -> if (lastDoc != null) q.startAfter(lastDoc) else q }
                                 .limit(READ_PAGE_SIZE.toLong())
 
@@ -254,12 +290,18 @@ class FirestoreRepository
                                 )
                                 break
                             }
-                        if (snapshot.isEmpty) break
+                        if (snapshot.isEmpty) {
+                            complete = true
+                            break
+                        }
                         docsRead += snapshot.documents.size
                         for (doc in snapshot.documents) {
                             // Skip quoted-tweet body docs (referenced=true) — hydrated as quoted
-                            // sub-cards, never top-level bookmarks. Page PAST them regardless.
+                            // sub-cards, never top-level bookmarks — and server-side tombstones
+                            // (deleted=true): a confirmed delete must not resurrect on a reinstall
+                            // or second device. Page PAST them regardless.
                             if (doc.getBoolean("referenced") == true) continue
+                            if (doc.getBoolean("deleted") == true) continue
                             val retrievedAtMillis = doc.getTimestamp("retrievedAt")?.toDate()?.time
                             if (watermarkMillis != null && retrievedAtMillis != null &&
                                 retrievedAtMillis <= watermarkMillis
@@ -269,22 +311,46 @@ class FirestoreRepository
                             }
                             val id = doc.getString("tweetId") ?: continue
                             val createdAt = doc.getString("createdAt") ?: ""
-                            result.add(CursorDoc(id, retrievedAtMillis, createdAt))
+                            result.add(CursorDoc(id, retrievedAtMillis, createdAt, body = prefetchBody(doc, result.size)))
                         }
                         lastDoc = snapshot.documents.last()
                         safetyHops++
-                        // Null watermark = seed mode: one bounded page is enough to set the watermark.
-                        if (watermarkMillis == null) break
-                        if (snapshot.documents.size < READ_PAGE_SIZE) break
+                        // Null watermark = seed mode: one bounded page is enough to set the watermark
+                        // (the tail walks the whole corpus on a cold start, so nothing is skipped).
+                        if (watermarkMillis == null) {
+                            complete = true
+                            break
+                        }
+                        if (snapshot.documents.size < READ_PAGE_SIZE) {
+                            complete = true
+                            break
+                        }
                     }
+                    if (reachedWatermark) complete = true
                     Timber
                         .tag("IncrementalSync")
-                        .d("head_enumerated docs_read=$docsRead kept=${result.size} watermark=$watermarkMillis hops=$safetyHops")
-                    result
+                        .d(
+                            "head_enumerated docs_read=$docsRead kept=${result.size} watermark=$watermarkMillis hops=$safetyHops complete=$complete",
+                        )
+                    HeadEnumeration(result, complete)
                 } catch (e: Exception) {
                     Timber.tag("IncrementalSync").e(e, "incremental_sync_failed reason=head_enumerate exception=${e.javaClass.simpleName}")
                     throw e
                 }
+            }
+
+        /**
+         * The parsed body for an enumerated doc while the enumeration is under
+         * [PREFETCH_BODY_CAP]; null past it (the batch fetch reads those again).
+         */
+        private fun prefetchBody(
+            doc: com.google.firebase.firestore.DocumentSnapshot,
+            keptSoFar: Int,
+        ): FirestoreTweet? =
+            if (keptSoFar < PREFETCH_BODY_CAP) {
+                runCatching { doc.toObject(FirestoreTweet::class.java) }.getOrNull()
+            } else {
+                null
             }
 
         /**
@@ -299,6 +365,7 @@ class FirestoreRepository
          * there is more to read next run. The existing `(createdAt DESC, __name__ ASC)` composite index
          * backs this unchanged. `get(Source.SERVER)` for the same stale-resume reason as the head.
          */
+
         private suspend fun enumerateBackfillTail(
             lowCreatedAt: String?,
             lowTweetId: String?,
@@ -347,12 +414,14 @@ class FirestoreRepository
                         docsRead += snapshot.documents.size
                         for (doc in snapshot.documents) {
                             if (doc.getBoolean("referenced") == true) continue
+                            // Server-side tombstone (confirm-delete): never re-hydrate locally.
+                            if (doc.getBoolean("deleted") == true) continue
                             val id = doc.getString("tweetId") ?: continue
                             val createdAt = doc.getString("createdAt") ?: ""
                             // null on legacy docs predating the serverTimestamp() field — kept (the head
                             // excludes them; the in-memory sort places them last, mirroring NULLs-last).
                             val retrievedAtMillis = doc.getTimestamp("retrievedAt")?.toDate()?.time
-                            result.add(CursorDoc(id, retrievedAtMillis, createdAt))
+                            result.add(CursorDoc(id, retrievedAtMillis, createdAt, body = prefetchBody(doc, result.size)))
                         }
                         lastDoc = snapshot.documents.last()
                         safetyHops++
@@ -397,18 +466,24 @@ class FirestoreRepository
             resumeFrom: SyncCursor = SyncCursor(),
         ): Flow<SyncEmission> =
             flow {
-                val headDocs = enumerateIncrementalHead(resumeFrom.incrementalWatermarkMillis)
+                val head = enumerateIncrementalHead(resumeFrom.incrementalWatermarkMillis)
                 val tail = enumerateBackfillTail(resumeFrom.lowCreatedAt, resumeFrom.lowTweetId)
                 val plans =
                     planNarrowedSync(
-                        headDocs = headDocs,
+                        headDocs = head.docs,
                         tailDocs = tail.docs,
                         prior = resumeFrom,
                         localIds = localIds,
                         deletedIds = deletedIds,
+                        headComplete = head.complete,
                     )
+                // Bodies the enumeration already holds (capped per enumeration) so the batch
+                // fetch reads only what it does not have.
+                val prefetched = HashMap<String, FirestoreTweet>()
+                for (doc in head.docs) doc.body?.let { prefetched[doc.id] = it }
+                for (doc in tail.docs) doc.body?.let { prefetched[doc.id] = it }
                 Timber.tag("IncrementalSync").d(
-                    "stream_start head_docs=${headDocs.size} tail_docs=${tail.docs.size} plans=${plans.size} localIds=${localIds.size} tail_floor=${tail.reachedFloor}",
+                    "stream_start head_docs=${head.docs.size} head_complete=${head.complete} tail_docs=${tail.docs.size} plans=${plans.size} localIds=${localIds.size} tail_floor=${tail.reachedFloor} prefetched_bodies=${prefetched.size}",
                 )
                 plans.forEach { plan ->
                     if (plan.ids.isEmpty()) {
@@ -420,7 +495,7 @@ class FirestoreRepository
                     // headline AC5 evidence (it falls once @IgnoreExtraProperties kills the warning storm).
                     val startedNs = System.nanoTime()
                     try {
-                        val entities = fetchTweetEntitiesByIds(plan.ids)
+                        val entities = fetchTweetEntitiesByIds(plan.ids, prefetched)
                         val batchDeserMs = (System.nanoTime() - startedNs) / 1_000_000
                         Timber.tag("IncrementalSync").d(
                             "batch_fetched phase=${plan.phase} requested=${plan.ids.size} returned=${entities.size} batch_deser_ms=$batchDeserMs",
@@ -468,34 +543,56 @@ class FirestoreRepository
                 }
             }
 
-        private suspend fun fetchTweetEntitiesByIds(tweetIds: List<String>): List<TweetEntities> =
+        /**
+         * Hydrates the full entity set for [tweetIds]. [prefetchedBodies] holds tweet bodies an
+         * enumeration already downloaded; only ids missing from it are read again.
+         */
+        private suspend fun fetchTweetEntitiesByIds(
+            tweetIds: List<String>,
+            prefetchedBodies: Map<String, FirestoreTweet> = emptyMap(),
+        ): List<TweetEntities> =
             coroutineScope {
                 if (tweetIds.isEmpty()) return@coroutineScope emptyList()
                 val uid = requireUid()
 
                 try {
                     withTimeout(BATCH_TIMEOUT_MS) {
+                        // The tweet bodies and their authors are LOAD-BEARING: `assembleTweetEntities`
+                        // drops every tweet whose body or author is missing, and the streaming
+                        // collector commits the advanced cursor for whatever the batch returns. A
+                        // swallowed timeout here would therefore turn a transient stall into a
+                        // permanent, silent hole in the corpus (the head watermark and tail cursor
+                        // move past the dropped ids and never re-enumerate them). So these two
+                        // sub-fetches use `withTimeout` — the TimeoutCancellationException
+                        // propagates out of the batch, the stream emits `SyncEmission.Failed`, and
+                        // the worker retries WITHOUT advancing the cursor. The remaining
+                        // sub-collections (metrics, includes, media, annotations, quotes) are
+                        // decorative and keep the partial-on-timeout behaviour.
                         val tweetsDeferred =
                             async {
-                                withTimeoutOrNull(SUB_FETCH_TIMEOUT_MS) {
-                                    tweetsCol(uid)
-                                        .whereIn("tweetId", tweetIds)
-                                        .get()
-                                        .await()
-                                        .toObjects(FirestoreTweet::class.java)
-                                        .associateBy { it.tweetId }
-                                } ?: run {
-                                    Timber.w("tweetsCol sub-fetch timed out after ${SUB_FETCH_TIMEOUT_MS}ms for ids=${tweetIds.take(5)}")
-                                    emptyMap()
+                                withTimeout(SUB_FETCH_TIMEOUT_MS) {
+                                    val held = tweetIds.mapNotNull { id -> prefetchedBodies[id]?.let { id to it } }.toMap()
+                                    val missing = tweetIds.filter { it !in held }
+                                    if (missing.isEmpty()) {
+                                        held
+                                    } else {
+                                        held +
+                                            tweetsCol(uid)
+                                                .whereIn("tweetId", missing)
+                                                .get()
+                                                .await()
+                                                .toObjects(FirestoreTweet::class.java)
+                                                .associateBy { it.tweetId }
+                                    }
                                 }
                             }
 
                         val usersDeferred =
                             async {
-                                withTimeoutOrNull(SUB_FETCH_TIMEOUT_MS) {
+                                withTimeout(SUB_FETCH_TIMEOUT_MS) {
                                     val tweets = tweetsDeferred.await()
                                     val authorIds = tweets.values.map { it.authorId }.distinct()
-                                    if (authorIds.isEmpty()) return@withTimeoutOrNull emptyMap<String, FirestoreUser>()
+                                    if (authorIds.isEmpty()) return@withTimeout emptyMap<String, FirestoreUser>()
 
                                     authorIds
                                         .chunked(30)
@@ -506,11 +603,6 @@ class FirestoreRepository
                                                 .await()
                                                 .toObjects(FirestoreUser::class.java)
                                         }.associateBy { it.userId }
-                                } ?: run {
-                                    Timber.w(
-                                        "twitterUsersCol sub-fetch timed out after ${SUB_FETCH_TIMEOUT_MS}ms for ids=${tweetIds.take(5)}",
-                                    )
-                                    emptyMap()
                                 }
                             }
 
@@ -714,7 +806,16 @@ class FirestoreRepository
          * whose media docs were never synced into Room. Returns null when the tweet
          * is absent or the batch times out.
          */
-        suspend fun fetchSingleTweetEntities(tweetId: String): TweetEntities? = fetchTweetEntitiesByIds(listOf(tweetId)).firstOrNull()
+        suspend fun fetchSingleTweetEntities(tweetId: String): TweetEntities? =
+            try {
+                fetchTweetEntitiesByIds(listOf(tweetId)).firstOrNull()
+            } catch (e: TimeoutCancellationException) {
+                // A sub-fetch/batch timeout is a per-call outcome for the single-tweet repair
+                // paths (no cursor to protect) — but never mask a real cancellation of the caller.
+                currentCoroutineContext().ensureActive()
+                Timber.w("fetchSingleTweetEntities timed out for tweetId=$tweetId")
+                null
+            }
 
         // The upload paths below become dead code after `cutover-migration` removes
         // the device-side X HTTP wiring. Path rewrites still land here so any
@@ -803,6 +904,33 @@ class FirestoreRepository
                 } catch (e: Exception) {
                     // Caller swallows; Room-side tombstone is the source of UI truth.
                     Timber.w(e, "markDeleted: Firestore update failed for tweetId=$tweetId")
+                    throw e
+                }
+            }
+
+        /**
+         * Undo of a confirmed delete. Reverses [markDeleted] so the server aggregate count,
+         * the poll's pending-delete diff and every other device stop treating the bookmark
+         * as deleted. Best-effort like its counterpart; the caller swallows failures.
+         */
+        suspend fun clearDeleted(tweetId: String): Unit =
+            withContext(Dispatchers.IO) {
+                val uid =
+                    auth.currentUser?.uid ?: run {
+                        Timber.w("clearDeleted called before authentication; tweetId=$tweetId")
+                        return@withContext
+                    }
+                try {
+                    tweetsCol(uid)
+                        .document(tweetId)
+                        .update(
+                            mapOf(
+                                "deleted" to false,
+                                "deletedAt" to FieldValue.delete(),
+                            ),
+                        ).await()
+                } catch (e: Exception) {
+                    Timber.w(e, "clearDeleted: Firestore update failed for tweetId=$tweetId")
                     throw e
                 }
             }

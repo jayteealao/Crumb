@@ -1,6 +1,5 @@
 package com.github.jayteealao.crumbs.screens
 
-import android.content.Intent
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -15,6 +14,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
+import com.github.jayteealao.crumbs.data.shareUrl
+import com.github.jayteealao.crumbs.designsystem.components.BookmarkAction
 import com.github.jayteealao.crumbs.designsystem.components.BookmarkActionsOverlay
 import com.github.jayteealao.crumbs.designsystem.components.CrumbsImageViewer
 import com.github.jayteealao.crumbs.designsystem.components.rememberLongPressState
@@ -99,23 +100,23 @@ fun ThreadDetailRoute(
         onActionSelect = { action ->
             val b = activeBookmark ?: return@BookmarkActionsOverlay
             lps.dismiss()
-            when (action.id) {
-                "open" -> {
+            when (action) {
+                BookmarkAction.Tag -> {
+                    Unit
+                }
+
+                // handled inside the overlay (tag editor)
+                BookmarkAction.Open -> {
                     Timber.d("Detail long-press: OPEN")
                     openExternal(context, b.sourceUrl)
                 }
 
-                "share" -> {
+                BookmarkAction.Share -> {
                     Timber.d("Detail long-press: SHARE")
-                    val shareIntent =
-                        Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, b.sourceUrl)
-                        }
-                    context.startActivity(Intent.createChooser(shareIntent, "Share tweet"))
+                    shareUrl(context, b.sourceUrl, "Share tweet")
                 }
 
-                "delete" -> {
+                BookmarkAction.Delete -> {
                     Timber.d("Detail long-press: DELETE")
                     bookmarksViewModel.softDelete(b.id)
                     // The home host's undo collector is out of composition while this

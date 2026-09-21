@@ -30,6 +30,38 @@ function fakeOembedResponse(body: object, status = 200) {
       if (!sent) { sent = true; return JSON.parse(text); }
       throw new Error("already consumed");
     },
+    text: async () => {
+      if (!sent) { sent = true; return text; }
+      throw new Error("already consumed");
+    },
+  };
+}
+
+/** Fake streamed response whose body is `sizeBytes` of JSON-ish filler (for the byte cap). */
+function fakeStreamedOembedResponse(sizeBytes: number) {
+  const chunk = new TextEncoder().encode("x".repeat(64 * 1024));
+  let remaining = sizeBytes;
+  let cancelled = false;
+  return {
+    status: 200,
+    ok: true,
+    headers: { get: () => null },
+    body: {
+      getReader: () => ({
+        read: async () => {
+          if (cancelled || remaining <= 0) return { done: true, value: undefined };
+          const take = Math.min(chunk.length, remaining);
+          remaining -= take;
+          return { done: false, value: chunk.subarray(0, take) };
+        },
+        cancel: async () => {
+          cancelled = true;
+        },
+      }),
+    },
+    json: async () => {
+      throw new Error("must not be called — body is read bounded");
+    },
   };
 }
 
@@ -301,5 +333,27 @@ describe("fetchOembed – budget already expired", () => {
     const result = await fetchOembed("https://www.youtube.com/oembed?url=x&format=json", publicLookup, expiredDeadline);
     expect(result).toBeNull();
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// fetchOembed — body cap
+// ---------------------------------------------------------------------------
+
+describe("fetchOembed – body cap", () => {
+  const realFetch = globalThis.fetch;
+  afterEach(() => { globalThis.fetch = realFetch; });
+
+  it("rejects an oversized JSON body without buffering it (returns null)", async () => {
+    globalThis.fetch = jest.fn(async () =>
+      fakeStreamedOembedResponse(2 * 1024 * 1024),
+    ) as unknown as typeof globalThis.fetch;
+
+    const result = await fetchOembed(
+      "https://www.youtube.com/oembed?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3Dx&format=json",
+      publicLookup,
+      FUTURE_DEADLINE,
+    );
+    expect(result).toBeNull();
   });
 });

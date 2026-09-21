@@ -29,18 +29,26 @@ private val V1_1_FORMATTER: DateTimeFormatter =
 fun parseTweetTimestamp(raw: String?): Long? {
     if (raw.isNullOrBlank()) return null
 
-    // ISO-8601 with a trailing 'Z' (the X v2 form). Instant.parse is the strictest, cheapest path.
-    try {
-        return Instant.parse(raw).toEpochMilli()
-    } catch (_: DateTimeParseException) {
-        // not a Zulu instant — try the other shapes
-    }
-
-    // ISO-8601 carrying an explicit numeric offset (e.g. `+00:00`).
-    try {
-        return OffsetDateTime.parse(raw).toInstant().toEpochMilli()
-    } catch (_: DateTimeParseException) {
-        // not offset-ISO — try the legacy form
+    // Dispatch on shape FIRST so the common paths never throw: this runs for every legacy
+    // row inside composition and paging mappers, and an exception-driven fallthrough (two
+    // DateTimeParseExceptions per v1.1 timestamp) is far more expensive than a char test.
+    // ISO-8601 always starts `yyyy-` (`raw[4] == '-'`); the v1.1 form starts with a weekday.
+    val looksIso = raw.length > 4 && raw[4] == '-'
+    if (looksIso) {
+        // ISO-8601 with a trailing 'Z' (the X v2 form). Instant.parse is the strictest, cheapest path.
+        if (raw.endsWith("Z")) {
+            try {
+                return Instant.parse(raw).toEpochMilli()
+            } catch (_: DateTimeParseException) {
+                // fall through to the offset form
+            }
+        }
+        // ISO-8601 carrying an explicit numeric offset (e.g. `+00:00`).
+        return try {
+            OffsetDateTime.parse(raw).toInstant().toEpochMilli()
+        } catch (_: DateTimeParseException) {
+            null
+        }
     }
 
     // Legacy v1.1 (`EEE MMM dd HH:mm:ss xx yyyy`).

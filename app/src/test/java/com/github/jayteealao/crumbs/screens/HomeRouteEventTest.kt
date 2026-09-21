@@ -6,8 +6,6 @@ import com.github.jayteealao.crumbs.data.SyncErrorBus
 import com.github.jayteealao.crumbs.data.SyncErrorEvent
 import com.github.jayteealao.crumbs.models.BookmarkSource
 import com.github.jayteealao.twitter.data.TwitterSnackbarEvent
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.BufferOverflow
@@ -21,7 +19,6 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -64,12 +61,11 @@ class HomeRouteEventTest {
      */
     @Test
     fun syncErrorBus_twitterAuth401_deliveredToActiveCollector() =
-        runBlocking {
+        runTest {
             val bus = SyncErrorBus()
-            val scope = CoroutineScope(Dispatchers.Default)
-            val deferred = scope.async { bus.events.first() }
-            // Yield so the collector subscribes before emission.
-            repeat(20) { yield() }
+            // UnconfinedTestDispatcher subscribes the collector eagerly, so it is
+            // guaranteed to be collecting before the emit — no yield-and-hope.
+            val deferred = async(UnconfinedTestDispatcher(testScheduler)) { bus.events.first() }
 
             bus.emit(SyncErrorEvent.TwitterAuth401())
 
@@ -92,11 +88,9 @@ class HomeRouteEventTest {
      */
     @Test
     fun syncErrorBus_redditAuth401_deliveredToActiveCollector() =
-        runBlocking {
+        runTest {
             val bus = SyncErrorBus()
-            val scope = CoroutineScope(Dispatchers.Default)
-            val deferred = scope.async { bus.events.first() }
-            repeat(20) { yield() }
+            val deferred = async(UnconfinedTestDispatcher(testScheduler)) { bus.events.first() }
 
             bus.emit(SyncErrorEvent.RedditAuth401())
 
@@ -115,11 +109,9 @@ class HomeRouteEventTest {
      */
     @Test
     fun syncErrorBus_otherEvent_deliveredWithCorrectSource() =
-        runBlocking {
+        runTest {
             val bus = SyncErrorBus()
-            val scope = CoroutineScope(Dispatchers.Default)
-            val deferred = scope.async { bus.events.first() }
-            repeat(20) { yield() }
+            val deferred = async(UnconfinedTestDispatcher(testScheduler)) { bus.events.first() }
 
             bus.emit(SyncErrorEvent.Other(source = BookmarkSource.Twitter, message = "unknown"))
 
@@ -158,25 +150,23 @@ class HomeRouteEventTest {
      */
     @Test
     fun syncErrorBus_clearPreventsStaleReplay() =
-        runBlocking {
+        runTest {
             val bus = SyncErrorBus()
             bus.emit(SyncErrorEvent.TwitterAuth401())
+            assertEquals("the 401 is held for a late subscriber until cleared", 1, bus.events.replayCache.size)
             // Simulates what LaunchedEffect(twitterAccess) does when access becomes true.
             bus.clear()
 
-            // A late subscriber must not see the stale 401 after clear().
-            var received: SyncErrorEvent? = null
-            val job =
-                CoroutineScope(Dispatchers.Default).launch {
-                    received = bus.events.first()
-                }
-            repeat(20) { yield() }
-            job.cancel()
-
-            assertNull(
+            // Deterministic: the replay cache itself is empty, and an eagerly-subscribed
+            // late collector (unconfined, so it is collecting by the time async returns)
+            // receives nothing.
+            assertTrue(
                 "After clear() the replay cache must be empty — HomeRoute must not flash a stale banner",
-                received,
+                bus.events.replayCache.isEmpty(),
             )
+            val late = async(UnconfinedTestDispatcher(testScheduler)) { bus.events.first() }
+            assertFalse("a late subscriber must not complete from a replayed 401", late.isCompleted)
+            late.cancel()
         }
 
     // -----------------------------------------------------------------------
@@ -239,24 +229,20 @@ class HomeRouteEventTest {
      */
     @Test
     fun snackbarBus_noReplay_lateSubscriberMissesEarlierEvents() =
-        runBlocking {
+        runTest {
             val bus = SnackbarBus()
             // Emit before any subscriber.
             bus.emit(SnackbarEvent.UndoableDelete(id = "old-tweet", source = BookmarkSource.Twitter))
 
-            // Late subscriber — should NOT see the earlier event (replay=0).
-            var received: SnackbarEvent? = null
-            val job =
-                CoroutineScope(Dispatchers.Default).launch {
-                    received = bus.events.first()
-                }
-            repeat(20) { yield() }
-            job.cancel()
-
-            assertNull(
+            // Deterministic: replay=0 means the cache is empty, and an eagerly-subscribed
+            // late collector receives nothing.
+            assertTrue(
                 "SnackbarBus has replay=0: late subscribers must not receive stale undo events",
-                received,
+                bus.events.replayCache.isEmpty(),
             )
+            val late = async(UnconfinedTestDispatcher(testScheduler)) { bus.events.first() }
+            assertFalse("a late subscriber must not complete from a replayed undo event", late.isCompleted)
+            late.cancel()
         }
 
     /**

@@ -1,5 +1,5 @@
 plugins {
-    id 'com.android.library'
+    id 'crumbs.android.library'
     id 'org.jetbrains.kotlin.plugin.compose'
     id 'com.google.devtools.ksp'
     id 'com.google.dagger.hilt.android'
@@ -13,21 +13,20 @@ if (twitterLocalFile.exists()) {
     twitterLocalProps.load(twitterLocalFile.newReader())
 }
 def twitterClientId = twitterLocalProps.getProperty('twitter.clientId', '')
-def twitterClientSecret = twitterLocalProps.getProperty('twitter.clientSecret', '')
 
 android {
     namespace 'com.github.jayteealao.twitter'
-    compileSdk 36
 
     defaultConfig {
 //        applicationId "com.github.jayteealao.twitter"
-        minSdk 24
         targetSdk 35
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
 
+        // Only the PUBLIC client id ships on the device. The OAuth code exchange and the
+        // refresh grant run server-side (Cloud Functions read the client secret from
+        // Secret Manager), so the confidential secret is never compiled into BuildConfig.
         buildConfigField "String", "TWITTER_CLIENT_ID", "\"${twitterClientId}\""
-        buildConfigField "String", "TWITTER_CLIENT_SECRET", "\"${twitterClientSecret}\""
     }
 
     buildTypes {
@@ -40,8 +39,7 @@ android {
         }
     }
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_17
-        targetCompatibility JavaVersion.VERSION_17
+        // Java 17 source/target come from the shared library convention plugin.
         // Enables java.time (Instant/DateTimeFormatter) on minSdk 24 via library desugaring.
         coreLibraryDesugaringEnabled true
     }
@@ -60,12 +58,6 @@ android {
             includeAndroidResources = true
             returnDefaultValues = true
         }
-    }
-}
-
-kotlin {
-    compilerOptions {
-        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
     }
 }
 

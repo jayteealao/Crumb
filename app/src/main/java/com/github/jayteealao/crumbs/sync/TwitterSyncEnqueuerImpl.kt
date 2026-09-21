@@ -43,6 +43,14 @@ class TwitterSyncEnqueuerImpl
             enqueue(runAsForegroundService = false, tag = "refresh", policy = ExistingWorkPolicy.REPLACE)
         }
 
+        override fun enqueueReconcile() {
+            // REPLACE so the cold-start worker the auth listener already started (which holds
+            // the OLD cursor in memory) is stopped before the rewound run begins; KEEP would
+            // drop this request and the running worker would commit its advanced cursor over
+            // any rewind. The worker owns the rewind via KEY_REWIND_CURSOR.
+            enqueue(runAsForegroundService = true, tag = "reconcile", policy = ExistingWorkPolicy.REPLACE, rewindCursor = true)
+        }
+
         @OptIn(ExperimentalCoroutinesApi::class)
         override fun observeIsRunning(): Flow<Boolean> =
             authGateway.currentUser.flatMapLatest { user ->
@@ -70,6 +78,7 @@ class TwitterSyncEnqueuerImpl
             runAsForegroundService: Boolean,
             tag: String,
             policy: ExistingWorkPolicy = ExistingWorkPolicy.KEEP,
+            rewindCursor: Boolean = false,
         ) {
             val uid = authGateway.currentUser.value?.uid
             if (uid.isNullOrEmpty()) {
@@ -80,9 +89,12 @@ class TwitterSyncEnqueuerImpl
                 WorkManager.getInstance(context).enqueueUniqueWork(
                     TwitterSyncWorker.uniqueName(uid),
                     policy,
-                    TwitterSyncWorker.buildRequest(uid, runAsForegroundService),
+                    TwitterSyncWorker.buildRequest(uid, runAsForegroundService, rewindCursor),
                 )
-                Timber.tag("IncrementalSync").d("enqueue_ok tag=$tag uid=$uid fg=$runAsForegroundService policy=$policy")
+                Timber
+                    .tag(
+                        "IncrementalSync",
+                    ).d("enqueue_ok tag=$tag uid=$uid fg=$runAsForegroundService policy=$policy rewind=$rewindCursor")
             } catch (e: Exception) {
                 Timber.tag("IncrementalSync").w(e, "enqueue_failed tag=$tag uid=$uid (likely test env)")
             }

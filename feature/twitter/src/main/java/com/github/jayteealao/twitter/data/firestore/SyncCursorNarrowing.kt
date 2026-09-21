@@ -29,11 +29,16 @@ import com.github.jayteealao.twitter.models.TweetEntities
 /** Firestore `whereIn` caps a query at 30 ids; fetch batches mirror that. */
 internal const val FIRESTORE_WHERE_IN_LIMIT = 30
 
-/** One enumerated tweet doc's sort keys (no entity payload yet). */
+/**
+ * One enumerated tweet doc's sort keys, plus (for the first [FirestoreRepository]-capped
+ * docs of an enumeration) the already-downloaded tweet [body], so the batch fetch does
+ * not read the same document a second time.
+ */
 internal data class CursorDoc(
     val id: String,
     val retrievedAtMillis: Long?,
     val createdAt: String,
+    val body: FirestoreTweet? = null,
 )
 
 /** Which phase produced a batch — for logging + tests. */
@@ -122,6 +127,10 @@ sealed interface SyncEmission {
  *
  * @param headDocs head enumeration, `retrievedAt DESC` (all non-null retrievedAt).
  * @param tailDocs tail enumeration, `createdAt DESC, __name__ ASC` (may include null retrievedAt).
+ * @param headComplete whether the head walk provably reached the prior watermark (or the end of
+ *   the collection). A PARTIAL head (page timeout, safety cap) keeps the prior watermark: advancing
+ *   it to the corpus max would skip every doc between the stop point and the old watermark forever,
+ *   because the tail never revisits them once it has reached its floor.
  */
 internal fun planNarrowedSync(
     headDocs: List<CursorDoc>,
@@ -130,12 +139,16 @@ internal fun planNarrowedSync(
     localIds: Set<String>,
     deletedIds: Set<String>,
     batchSize: Int = FIRESTORE_WHERE_IN_LIMIT,
+    headComplete: Boolean = true,
 ): List<SyncBatchPlan> {
     require(batchSize > 0) { "batchSize must be positive" }
 
     // Corpus max retrievedAt (the head is retrievedAt-DESC, so its top doc; maxOf is defensive).
+    // Only a COMPLETE head walk may advance it; a truncated walk leaves it where it was so the
+    // next run re-scans the un-walked span.
     val headMax = headDocs.asSequence().mapNotNull { it.retrievedAtMillis }.maxOrNull()
-    val newWatermark = maxOfNullable(prior.incrementalWatermarkMillis, headMax)
+    val newWatermark =
+        if (headComplete) maxOfNullable(prior.incrementalWatermarkMillis, headMax) else prior.incrementalWatermarkMillis
 
     val headSeen = headDocs.mapTo(HashSet(headDocs.size)) { it.id }
 

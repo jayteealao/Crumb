@@ -66,6 +66,9 @@ fun ConnectXRoute(
     LaunchedEffect(twitterOAuthCoordinator) {
         twitterOAuthCoordinator.results.collect { result ->
             connecting = false
+            // Replayed results (redirect delivered to a fresh activity instance) are handled
+            // here exactly once; consume so a later re-entry does not replay them.
+            twitterOAuthCoordinator.consume()
             when (result) {
                 is OAuthResult.Success -> {
                     Toast.makeText(context, "Connected — bookmarks will appear soon", Toast.LENGTH_SHORT).show()

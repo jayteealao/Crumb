@@ -32,7 +32,8 @@ interface SyncEntryPoint {
 
     fun deletedBookmarkRepository(): DeletedBookmarkRepository
 
-    // Read by MediaBackfillWorker — reuses Repository.refetchTweetMedia for the
-    // idempotent fetch + IGNORE insert of each legacy tweet's missing media.
+    // Read by MediaBackfillWorker — reuses the Repository re-fetches (media, links,
+    // quoted bodies) for the idempotent fetch + IGNORE insert of each legacy tweet's
+    // missing data.
     fun repository(): Repository
 }

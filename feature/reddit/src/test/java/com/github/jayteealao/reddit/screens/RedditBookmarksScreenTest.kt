@@ -38,7 +38,6 @@ class RedditBookmarksScreenTest {
                     pagedPosts = null,
                     onCardClick = {},
                     onLongPress = { _, _ -> },
-                    onLoadTags = {},
                     onLoadTagsForIds = {},
                     onConnectClick = {},
                 )
@@ -58,7 +57,6 @@ class RedditBookmarksScreenTest {
                     pagedPosts = null,
                     onCardClick = {},
                     onLongPress = { _, _ -> },
-                    onLoadTags = {},
                     onLoadTagsForIds = {},
                     onConnectClick = {},
                 )

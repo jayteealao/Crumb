@@ -11,7 +11,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
 import com.github.jayteealao.crumbs.data.FilterState
-import com.github.jayteealao.crumbs.data.TypeFilter
+import com.github.jayteealao.crumbs.data.TagFilterDelegate
 import com.github.jayteealao.crumbs.models.Bookmark
 import com.github.jayteealao.twitter.data.Repository
 import com.github.jayteealao.twitter.data.SyncStatusRepository
@@ -21,8 +21,6 @@ import com.github.jayteealao.twitter.models.TweetData
 import com.github.jayteealao.twitter.player.VariantSelection
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.collections.immutable.persistentSetOf
-import kotlinx.collections.immutable.toPersistentSet
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -64,23 +62,25 @@ class BookmarksViewModel
 
         val snackbarEvents: SharedFlow<TwitterSnackbarEvent> = repository.snackbarEvents
 
-        private val _filter = MutableStateFlow(FilterState())
-        val filter: StateFlow<FilterState> = _filter.asStateFlow()
+        // Filter state + tag cache, shared with the Reddit feed's ViewModel via the
+        // delegate so the two feeds cannot drift.
+        private val tagFilter = TagFilterDelegate(repository, viewModelScope)
+        val filter: StateFlow<FilterState> = tagFilter.filter
 
         val pagingFlow: Flow<PagingData<TweetData>> =
-            _filter
+            filter
                 .flatMapLatest { state -> repository.pagingTweetData(state) }
                 .cachedIn(viewModelScope)
 
         /**
          * Live count of the current Twitter feed for the SAVED header. Re-derives on every
-         * [_filter] change (tag or type) via the same repository source the paging feed uses,
+         * [filter] change (tag or type) via the same repository source the paging feed uses,
          * so the header and the visible list stay in lockstep. `stateIn` + `WhileSubscribed`
          * keeps the underlying count query observed only while the UI is on-screen; seeds `0`
          * (which the header renders as `000`) until the first emission.
          */
         val itemCount: StateFlow<Int> =
-            _filter
+            filter
                 .flatMapLatest { state -> repository.countFlow(state) }
                 .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
@@ -263,25 +263,13 @@ class BookmarksViewModel
             exoPlayer = null
         }
 
-        fun onTypeChipToggled(typeId: String) {
-            val next = runCatching { TypeFilter.valueOf(typeId.uppercase()) }.getOrDefault(TypeFilter.ALL)
-            _filter.update { it.copy(type = next) }
-        }
+        fun onTypeChipToggled(typeId: String) = tagFilter.onTypeChipToggled(typeId)
 
-        fun onTagToggled(tag: String) {
-            _filter.update {
-                val tags = if (tag in it.selectedTags) it.selectedTags - tag else it.selectedTags + tag
-                it.copy(selectedTags = tags.toPersistentSet())
-            }
-        }
+        fun onTagToggled(tag: String) = tagFilter.onTagToggled(tag)
 
-        fun onTagsApplied(tags: Set<String>) {
-            _filter.update { it.copy(selectedTags = tags.toPersistentSet()) }
-        }
+        fun onTagsApplied(tags: Set<String>) = tagFilter.onTagsApplied(tags)
 
-        fun clearTagFilter() {
-            _filter.update { it.copy(selectedTags = persistentSetOf()) }
-        }
+        fun clearTagFilter() = tagFilter.clearTagFilter()
 
         fun softDelete(id: String) {
             viewModelScope.launch { repository.softDelete(id) }
@@ -299,74 +287,27 @@ class BookmarksViewModel
             viewModelScope.launch { repository.cancelDeletePending(id) }
         }
 
-        // Tag operations
-        private val _tagsForTweet = MutableStateFlow<Map<String, List<String>>>(emptyMap())
-        val tagsForTweet: StateFlow<Map<String, List<String>>> = _tagsForTweet
+        // Tag operations — the state machine lives in [TagFilterDelegate].
 
-        // Ids whose tags have already been loaded this session. A paging append re-runs
-        // [loadTagsForItems] with the full accumulated snapshot, so this set lets us query
-        // only the new (delta) ids instead of re-fetching everything on every append.
-        // ConcurrentHashMap-backed so it is safe under any dispatcher.
-        private val loadedTweetIds: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
+        /** tweet id → tag names for every tweet whose tags have been loaded this session. */
+        val tagsForTweet: StateFlow<Map<String, List<String>>> = tagFilter.tagsForItem
 
-        // Ids edited via [saveTags] since their last batch load. They are force-included in
-        // the next delta so freshly-edited tags are re-queried even though they are "loaded".
-        private val dirtyTweetIds: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
-
-        private val _allTags = MutableStateFlow<List<String>>(emptyList())
-        val allTags: StateFlow<List<String>> = _allTags
+        val allTags: StateFlow<List<String>> = tagFilter.allTags
 
         init {
             loadAllTags()
         }
 
-        fun loadTagsForTweet(tweetId: String) {
-            viewModelScope.launch {
-                val tags = repository.getTagsForTweet(tweetId)
-                // .update is an atomic CAS — two concurrent single-item loads
-                // can no longer lose each other's writes (the previous
-                // `value = value + pair` was a read-modify-write race).
-                _tagsForTweet.update { it + (tweetId to tags) }
-            }
-        }
+        fun loadTagsForTweet(tweetId: String) = tagFilter.loadTagsForItem(tweetId)
 
-        fun loadTagsForItems(ids: List<String>) {
-            if (ids.isEmpty()) return
-            // Query only ids not yet loaded, plus any edited (dirty) id whose chips would
-            // otherwise stay stale. The dirty check comes first so an edited-but-loaded id
-            // is still re-fetched. Empty delta → nothing changed → skip the query entirely.
-            val delta = ids.filter { it !in loadedTweetIds || it in dirtyTweetIds }
-            if (delta.isEmpty()) return
-            viewModelScope.launch {
-                val batch = repository.getTagsForItems(delta)
-                // The repository returns an explicit (possibly empty) entry for every delta
-                // id, so this merge overwrites — clearing chips for ids whose tags were
-                // removed while preserving entries for ids outside the delta.
-                _tagsForTweet.update { it + batch }
-                loadedTweetIds.addAll(delta)
-                dirtyTweetIds.removeAll(delta.toSet())
-            }
-        }
+        fun loadTagsForItems(ids: List<String>) = tagFilter.loadTagsForItems(ids)
 
-        fun loadAllTags() {
-            viewModelScope.launch {
-                _allTags.value = repository.getAllTags()
-            }
-        }
+        fun loadAllTags() = tagFilter.loadAllTags()
 
         fun saveTags(
             tweetId: String,
             tags: List<String>,
-        ) {
-            viewModelScope.launch {
-                repository.saveTags(tweetId, tags)
-                // Mark dirty so the next batch load re-queries this id — a pure delta load
-                // would otherwise skip it as already-loaded and leave its chips stale.
-                dirtyTweetIds.add(tweetId)
-                loadTagsForTweet(tweetId)
-                loadAllTags()
-            }
-        }
+        ) = tagFilter.saveTags(tweetId, tags)
 
         fun logout() {
             viewModelScope.launch {

@@ -52,6 +52,7 @@ export interface FakeDocRef {
   parent: { path: string; parent: FakeDocRef | null };
   get: () => Promise<FakeDocSnap>;
   set: (data: Record<string, unknown>, opts?: { merge?: boolean }) => Promise<void>;
+  create: (data: Record<string, unknown>) => Promise<void>;
   update: (data: Record<string, unknown>) => Promise<void>;
   delete: () => Promise<void>;
 }
@@ -226,6 +227,17 @@ export function createFakeDb(): FakeContext {
         } else {
           store.set(path, { ...data });
         }
+      },
+      // Mirrors DocumentReference.create(): fails with gRPC ALREADY_EXISTS (code 6)
+      // when the doc is present.
+      create: async (data) => {
+        if (store.has(path)) {
+          const err = new Error(`ALREADY_EXISTS: ${path}`) as Error & { code?: number };
+          err.code = 6;
+          throw err;
+        }
+        journal.push({ op: "set", path, data, merge: false });
+        store.set(path, { ...data });
       },
       update: async (data) => {
         journal.push({ op: "update", path, data });

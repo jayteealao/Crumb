@@ -1,17 +1,14 @@
 package com.github.jayteealao.twitter.data
 
 import com.github.jayteealao.crumbs.data.DeletedBookmarkRepository
-import com.github.jayteealao.crumbs.data.SyncProgress
 import com.github.jayteealao.crumbs.data.SyncProgressDao
 import com.github.jayteealao.twitter.data.firestore.FirestoreRepository
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import io.mockk.coEvery
 import io.mockk.coVerify
-import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.slot
 import io.mockk.verify
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -28,7 +25,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -43,7 +39,7 @@ import org.robolectric.annotation.Config
  *
  * All Firestore I/O and Room queries are mocked. The gate is a per-uid [java.util.Set]
  * (`reconciledUids`), so [auth]'s `currentUser.uid` drives both the "already checked this
- * session" throttle and which uid the rewound [SyncProgress] cursor is upserted for.
+ * session" throttle and that the rewind rides the reconcile enqueue, never a direct upsert.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -58,7 +54,7 @@ class SyncReconcilerTest {
     private lateinit var auth: FirebaseAuth
     private lateinit var repository: Repository
 
-    // Backing flow for countTombstoneAware — tests can advance it to simulate Room catching up.
+    // Backing flow for countSyncedFlow — tests can advance it to simulate Room catching up.
     private val countFlow = MutableStateFlow(0)
 
     private fun stubUid(uid: String) {
@@ -77,7 +73,7 @@ class SyncReconcilerTest {
         syncProgressDao = mockk(relaxed = true)
         auth = mockk(relaxed = true)
         every { syncEnqueuer.observeIsRunning() } returns flowOf(false)
-        every { tweetDao.countTombstoneAware(any()) } returns countFlow
+        every { tweetDao.countSyncedFlow() } returns countFlow
         // Default: a stable signed-in uid. reconcileIfIncomplete() short-circuits as
         // "not authenticated" without this.
         stubUid("test-uid")
@@ -112,7 +108,7 @@ class SyncReconcilerTest {
 
             assertFalse(result)
             coVerify(exactly = 0) { firestoreRepository.getServerBookmarkCount() }
-            verify(exactly = 0) { syncEnqueuer.enqueueColdStart() }
+            verify(exactly = 0) { syncEnqueuer.enqueueReconcile() }
         }
 
     // AC1 (automated): gap > tolerance → sync kicked, isSyncIncomplete = true.
@@ -120,43 +116,47 @@ class SyncReconcilerTest {
     fun kicksSync_whenGapExceedsTolerance() =
         runTest(dispatcher) {
             coEvery { firestoreRepository.getServerBookmarkCount() } returns Result.success(4000L)
-            coEvery { tweetDao.countAllActive() } returns 3310
+            coEvery { tweetDao.countSynced() } returns 3310
 
             repository.reconcileIfIncomplete()
             advanceUntilIdle()
 
-            verify(exactly = 1) { syncEnqueuer.enqueueColdStart() }
+            verify(exactly = 1) { syncEnqueuer.enqueueReconcile() }
             assertTrue(repository.isSyncIncomplete.value)
         }
 
-    // The refill path must null the cursor via syncProgressDao.upsert(...) BEFORE
-    // enqueueColdStart() so a corpus that already finished backfilling re-enumerates
-    // from scratch instead of being treated as already-covered.
+    // The refill path must NOT rewind the persisted cursor itself: the cold-start worker the
+    // auth listener already started holds the old cursor in memory and would upsert its
+    // advanced cursor over a caller-side rewind. The rewind rides the REPLACE enqueue
+    // (enqueueReconcile) and is applied by the fresh worker.
     @Test
-    fun kicksSync_nullsCursorViaUpsert_beforeEnqueueingColdStart() =
+    fun kicksSync_viaReconcileEnqueue_withoutTouchingSyncProgress() =
         runTest(dispatcher) {
             coEvery { firestoreRepository.getServerBookmarkCount() } returns Result.success(4000L)
-            coEvery { tweetDao.countAllActive() } returns 3310
+            coEvery { tweetDao.countSynced() } returns 3310
 
             repository.reconcileIfIncomplete()
             advanceUntilIdle()
 
-            val progressSlot = slot<SyncProgress>()
-            coVerify(exactly = 1) { syncProgressDao.upsert(capture(progressSlot)) }
-            val persisted = progressSlot.captured
-            assertTrue("cursor rewind must target the reconciled uid", persisted.uid == "test-uid")
-            assertNull(persisted.lastHighCursorCreatedAt)
-            assertNull(persisted.lastHighCursorTweetId)
-            assertNull(persisted.lastLowCursorCreatedAt)
-            assertNull(persisted.lastLowCursorTweetId)
-            assertTrue(persisted.totalBatchesIngested == 0)
-            assertNull(persisted.lastIncrementalRetrievedAtMs)
+            coVerify(exactly = 0) { syncProgressDao.upsert(any()) }
+            verify(exactly = 1) { syncEnqueuer.enqueueReconcile() }
+            verify(exactly = 0) { syncEnqueuer.enqueueColdStart() }
+        }
 
-            // Ordering: the cursor must be nulled before the cold-start enqueue.
-            coVerifyOrder {
-                syncProgressDao.upsert(any())
-                syncEnqueuer.enqueueColdStart()
-            }
+    // Local tombstones (long-press deletes) keep their synced row AND their server doc, so
+    // they must not open a reconciliation gap: the comparison uses the synced-row count.
+    @Test
+    fun localTombstones_doNotOpenGap() =
+        runTest(dispatcher) {
+            coEvery { firestoreRepository.getServerBookmarkCount() } returns Result.success(4000L)
+            coEvery { tweetDao.countSynced() } returns 4000
+            coEvery { tweetDao.countAllActive() } returns 3900 // 100 long-press tombstones
+
+            repository.reconcileIfIncomplete()
+            advanceUntilIdle()
+
+            verify(exactly = 0) { syncEnqueuer.enqueueReconcile() }
+            assertFalse(repository.isSyncIncomplete.value)
         }
 
     // AC2: local == server → no sync kicked, isSyncIncomplete = false.
@@ -164,12 +164,12 @@ class SyncReconcilerTest {
     fun noKick_whenLocalEqualsServer() =
         runTest(dispatcher) {
             coEvery { firestoreRepository.getServerBookmarkCount() } returns Result.success(4000L)
-            coEvery { tweetDao.countAllActive() } returns 4000
+            coEvery { tweetDao.countSynced() } returns 4000
 
             repository.reconcileIfIncomplete()
             advanceUntilIdle()
 
-            verify(exactly = 0) { syncEnqueuer.enqueueColdStart() }
+            verify(exactly = 0) { syncEnqueuer.enqueueReconcile() }
             coVerify(exactly = 0) { syncProgressDao.upsert(any()) }
             assertFalse(repository.isSyncIncomplete.value)
         }
@@ -179,12 +179,12 @@ class SyncReconcilerTest {
     fun noKick_whenGapWithinTolerance() =
         runTest(dispatcher) {
             coEvery { firestoreRepository.getServerBookmarkCount() } returns Result.success(4000L)
-            coEvery { tweetDao.countAllActive() } returns 3996 // gap = 4
+            coEvery { tweetDao.countSynced() } returns 3996 // gap = 4
 
             repository.reconcileIfIncomplete()
             advanceUntilIdle()
 
-            verify(exactly = 0) { syncEnqueuer.enqueueColdStart() }
+            verify(exactly = 0) { syncEnqueuer.enqueueReconcile() }
             assertFalse(repository.isSyncIncomplete.value)
         }
 
@@ -194,7 +194,7 @@ class SyncReconcilerTest {
     fun throttle_preventsDoubleKick_forSameUid() =
         runTest(dispatcher) {
             coEvery { firestoreRepository.getServerBookmarkCount() } returns Result.success(4000L)
-            coEvery { tweetDao.countAllActive() } returns 3310
+            coEvery { tweetDao.countSynced() } returns 3310
 
             repository.reconcileIfIncomplete()
             advanceUntilIdle()
@@ -202,7 +202,7 @@ class SyncReconcilerTest {
             advanceUntilIdle()
 
             coVerify(exactly = 1) { firestoreRepository.getServerBookmarkCount() }
-            verify(exactly = 1) { syncEnqueuer.enqueueColdStart() }
+            verify(exactly = 1) { syncEnqueuer.enqueueReconcile() }
         }
 
     // Per-uid gate: a DIFFERENT uid (e.g. an in-process account switch) is NOT throttled
@@ -211,7 +211,7 @@ class SyncReconcilerTest {
     fun differentUid_isNotThrottled_byPriorUidsCheck() =
         runTest(dispatcher) {
             coEvery { firestoreRepository.getServerBookmarkCount() } returns Result.success(4000L)
-            coEvery { tweetDao.countAllActive() } returns 3310
+            coEvery { tweetDao.countSynced() } returns 3310
 
             stubUid("uid-a")
             repository.reconcileIfIncomplete()
@@ -222,7 +222,7 @@ class SyncReconcilerTest {
             advanceUntilIdle()
 
             coVerify(exactly = 2) { firestoreRepository.getServerBookmarkCount() }
-            verify(exactly = 2) { syncEnqueuer.enqueueColdStart() }
+            verify(exactly = 2) { syncEnqueuer.enqueueReconcile() }
         }
 
     // Query failure → gate is reset so the next cold-start can retry.
@@ -238,13 +238,13 @@ class SyncReconcilerTest {
 
             // Gate was reset — a second call should attempt the query again.
             coEvery { firestoreRepository.getServerBookmarkCount() } returns Result.success(4000L)
-            coEvery { tweetDao.countAllActive() } returns 3310
+            coEvery { tweetDao.countSynced() } returns 3310
 
             repository.reconcileIfIncomplete()
             advanceUntilIdle()
 
             coVerify(exactly = 2) { firestoreRepository.getServerBookmarkCount() }
-            verify(exactly = 1) { syncEnqueuer.enqueueColdStart() }
+            verify(exactly = 1) { syncEnqueuer.enqueueReconcile() }
         }
 
     // Auto-clear: once the Room count flow emits >= target, isSyncIncomplete flips to false.
@@ -254,7 +254,7 @@ class SyncReconcilerTest {
     fun autoClear_whenLocalCountCrossesThreshold() =
         runTest(dispatcher) {
             coEvery { firestoreRepository.getServerBookmarkCount() } returns Result.success(4000L)
-            coEvery { tweetDao.countAllActive() } returns 3310
+            coEvery { tweetDao.countSynced() } returns 3310
 
             repository.reconcileIfIncomplete()
             advanceUntilIdle()

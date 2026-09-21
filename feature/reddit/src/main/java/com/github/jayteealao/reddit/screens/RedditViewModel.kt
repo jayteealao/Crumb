@@ -6,8 +6,8 @@ import androidx.paging.PagingData
 import androidx.paging.cachedIn
 import com.github.jayteealao.crumbs.data.FilterState
 import com.github.jayteealao.crumbs.data.RedditTags
+import com.github.jayteealao.crumbs.data.TagFilterDelegate
 import com.github.jayteealao.crumbs.data.TagRepository
-import com.github.jayteealao.crumbs.data.TypeFilter
 import com.github.jayteealao.reddit.data.RedditPrefs
 import com.github.jayteealao.reddit.data.RedditRepository
 import com.github.jayteealao.reddit.models.RedditPostData
@@ -17,20 +17,14 @@ import com.skydoves.sandwich.message
 import com.skydoves.sandwich.onError
 import com.skydoves.sandwich.onSuccess
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.collections.immutable.persistentSetOf
-import kotlinx.collections.immutable.toPersistentSet
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import timber.log.Timber
-import java.util.Collections
-import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 
 /**
@@ -53,28 +47,20 @@ class RedditViewModel
         private val _username = MutableStateFlow("")
         val username: StateFlow<String> = _username
 
-        private val _filter = MutableStateFlow(FilterState())
-        val filter: StateFlow<FilterState> = _filter.asStateFlow()
+        // Filter state + tag cache, shared with the Twitter feed's ViewModel via the
+        // delegate so the two feeds cannot drift.
+        private val tagFilter = TagFilterDelegate(tagRepository, viewModelScope)
+        val filter: StateFlow<FilterState> = tagFilter.filter
 
         val pagingFlow: Flow<PagingData<RedditPostData>> =
-            _filter
+            filter
                 .flatMapLatest { state -> redditRepository.pagingPostsData(state) }
                 .cachedIn(viewModelScope)
 
-        private val _tagsForTweet = MutableStateFlow<Map<String, List<String>>>(emptyMap())
-        val tagsForTweet: StateFlow<Map<String, List<String>>> = _tagsForTweet
+        /** id → tag names for every post whose tags have been loaded this session. */
+        val tagsForItem: StateFlow<Map<String, List<String>>> = tagFilter.tagsForItem
 
-        // Ids whose tags have already been loaded this session, so a paging append queries
-        // only the new (delta) ids instead of re-fetching the full accumulated snapshot.
-        // ConcurrentHashMap-backed so it is safe under any dispatcher.
-        private val loadedPostIds: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
-
-        // Ids edited via [saveTags] since their last batch load; force-included in the next
-        // delta so freshly-edited tags are re-queried even though they are "loaded".
-        private val dirtyPostIds: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
-
-        private val _allTags = MutableStateFlow<List<String>>(emptyList())
-        val allTags: StateFlow<List<String>> = _allTags
+        val allTags: StateFlow<List<String>> = tagFilter.allTags
 
         init {
             checkAccessToken()
@@ -153,25 +139,13 @@ class RedditViewModel
          */
         fun searchPosts(query: String): Flow<PagingData<RedditPostData>> = redditRepository.searchPosts(query)
 
-        fun onTypeChipToggled(typeId: String) {
-            val next = runCatching { TypeFilter.valueOf(typeId.uppercase()) }.getOrDefault(TypeFilter.ALL)
-            _filter.update { it.copy(type = next) }
-        }
+        fun onTypeChipToggled(typeId: String) = tagFilter.onTypeChipToggled(typeId)
 
-        fun onTagToggled(tag: String) {
-            _filter.update {
-                val tags = if (tag in it.selectedTags) it.selectedTags - tag else it.selectedTags + tag
-                it.copy(selectedTags = tags.toPersistentSet())
-            }
-        }
+        fun onTagToggled(tag: String) = tagFilter.onTagToggled(tag)
 
-        fun onTagsApplied(tags: Set<String>) {
-            _filter.update { it.copy(selectedTags = tags.toPersistentSet()) }
-        }
+        fun onTagsApplied(tags: Set<String>) = tagFilter.onTagsApplied(tags)
 
-        fun clearTagFilter() {
-            _filter.update { it.copy(selectedTags = persistentSetOf()) }
-        }
+        fun clearTagFilter() = tagFilter.clearTagFilter()
 
         fun softDelete(id: String) {
             viewModelScope.launch { redditRepository.softDelete(id) }
@@ -181,50 +155,16 @@ class RedditViewModel
             viewModelScope.launch { redditRepository.undoDelete(id) }
         }
 
-        fun loadTagsForTweet(id: String) {
-            viewModelScope.launch {
-                val tags = tagRepository.getTagsForTweet(id)
-                // .update is atomic CAS so concurrent loads cannot lose each
-                // other's writes (read-modify-write race fix).
-                _tagsForTweet.update { it + (id to tags) }
-            }
-        }
+        fun loadTagsForItem(id: String) = tagFilter.loadTagsForItem(id)
 
-        fun loadTagsForItems(ids: List<String>) {
-            if (ids.isEmpty()) return
-            // Query only ids not yet loaded, plus any edited (dirty) id whose chips would
-            // otherwise stay stale. Empty delta → nothing changed → skip the query entirely.
-            val delta = ids.filter { it !in loadedPostIds || it in dirtyPostIds }
-            if (delta.isEmpty()) return
-            viewModelScope.launch {
-                val batch = tagRepository.getTagsForItems(delta)
-                // The repository returns an explicit (possibly empty) entry for every delta
-                // id, so this merge overwrites — clearing chips for ids whose tags were removed.
-                _tagsForTweet.update { it + batch }
-                loadedPostIds.addAll(delta)
-                dirtyPostIds.removeAll(delta.toSet())
-            }
-        }
+        fun loadTagsForItems(ids: List<String>) = tagFilter.loadTagsForItems(ids)
 
-        fun loadAllTags() {
-            viewModelScope.launch {
-                _allTags.value = tagRepository.getAllTags()
-            }
-        }
+        fun loadAllTags() = tagFilter.loadAllTags()
 
         fun saveTags(
             id: String,
             tags: List<String>,
-        ) {
-            viewModelScope.launch {
-                tagRepository.saveTags(id, tags)
-                // Mark dirty so the next batch load re-queries this id — a pure delta load
-                // would otherwise skip it as already-loaded and leave its chips stale.
-                dirtyPostIds.add(id)
-                loadTagsForTweet(id)
-                loadAllTags()
-            }
-        }
+        ) = tagFilter.saveTags(id, tags)
 
         fun logout() {
             viewModelScope.launch {

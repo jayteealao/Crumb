@@ -17,7 +17,7 @@
 //     has an active pagination bug (see lib/twitter-api.ts).
 
 import { logger } from "firebase-functions/v2";
-import { FieldValue, FieldPath, Timestamp } from "firebase-admin/firestore";
+import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import type { DocumentReference, WriteBatch, Firestore } from "firebase-admin/firestore";
 
 import { db } from "./admin";
@@ -39,6 +39,10 @@ const LEASE_TTL_MS = 30_000;
 const MAX_RETRIES = 3;
 const BACKOFF_BASE_MS = 1_000;
 const MAX_BACKOFF_WAIT_MS = 60_000;
+// Per-request budget for the X API. Without it a stalled socket rides undici's ~300 s
+// default headers/body timeouts, holding the worker (and starving the sequential
+// dailyPoll tail) for minutes while the 30 s poll lease has long expired.
+const REQUEST_TIMEOUT_MS = 20_000;
 
 export type PollFailureReason =
   | "refresh_revoked"
@@ -131,16 +135,23 @@ function isStrictlyAboveBoundary(id: string, boundary: string): boolean {
 }
 
 
+// `onBeforeWait` runs before every backoff sleep so the caller can keep its poll lease
+// alive across a wait that may exceed the lease TTL (a 429 reset can be ~60 s).
 async function fetchWithBackoff(
   url: string,
   accessToken: string,
+  onBeforeWait: () => Promise<void> = async () => {},
 ): Promise<Response | null> {
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     let resp: Response;
     try {
       // M7: wrap the bare fetch() so DNS/TCP/network errors are retried by the
       // same backoff logic instead of propagating uncaught out of the caller.
-      resp = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
+      // A per-request timeout turns a stalled socket into a retryable error.
+      resp = await fetch(url, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
     } catch (networkErr) {
       if (attempt === MAX_RETRIES) {
         logger.warn("daily_poll_network_error_exhausted", {
@@ -157,6 +168,7 @@ async function fetchWithBackoff(
         code: (networkErr as Error).message,
         waitMs,
       });
+      await onBeforeWait();
       await new Promise((r) => setTimeout(r, waitMs));
       continue;
     }
@@ -176,6 +188,7 @@ async function fetchWithBackoff(
     }
     const capped = Math.min(waitMs, MAX_BACKOFF_WAIT_MS);
     logger.warn("daily_poll_backoff", { url, attempt, status: resp.status, waitMs: capped });
+    await onBeforeWait();
     await new Promise((r) => setTimeout(r, capped));
   }
   return null;
@@ -355,7 +368,7 @@ export async function runPoll(uid: string, opts: PollOptions = {}): Promise<Poll
     do {
       await renewLease();
       const url = buildBookmarksUrl(xUserId, nextToken);
-      const resp = await fetchWithBackoff(url, accessToken);
+      const resp = await fetchWithBackoff(url, accessToken, renewLease);
       if (!resp) {
         pollFailed = "rate_limited";
         logger.warn("daily_poll_bookmarks_rate_limited", { uid });
@@ -381,15 +394,17 @@ export async function runPoll(uid: string, opts: PollOptions = {}): Promise<Poll
           const existingRef = database.doc(`users/${uid}/tweets/${tweet.id}`);
           assertPathScoped(existingRef.path, uid);
           const existing = await existingRef.get();
-          if (existing.exists) {
-            // Genuinely already stored → real overlap. Record as seen but do
-            // not re-write; anything strictly below was not paged this poll.
+          if (existing.exists && (existing.data() as Record<string, unknown> | undefined)?.referenced !== true) {
+            // Genuinely already stored as a BOOKMARK → real overlap. Record as seen
+            // but do not re-write; anything strictly below was not paged this poll.
             seenIds.add(tweet.id);
             stoppedOnOverlap = true;
             stop = true;
             break;
           }
-          // Not stored yet → fall through and collect it as a new bookmark.
+          // Not stored yet — or stored only as another tweet's quoted body
+          // (referenced=true) — → fall through and collect it as a new bookmark;
+          // the tweet write below promotes a quoted body with `referenced: false`.
         }
         seenIds.add(tweet.id);
         collected.push({ tweet, includes: json.includes });
@@ -398,6 +413,38 @@ export async function runPoll(uid: string, opts: PollOptions = {}): Promise<Poll
     } while (!stop && nextToken);
 
     collectedCount = collected.length;
+
+    // Pre-write snapshot of the stored corpus, read BEFORE the batch commit so a
+    // concurrent poll that writes new docs between our commit and this read cannot
+    // cause those freshly-written docs to appear as "unseen" in the diff (sub-step 4g).
+    // It also drives two write-time guards below: a quoted body must never overwrite a
+    // real bookmark's doc, and the pending_delete flag skips already-deleted docs.
+    //
+    // PERF note: `.select("referenced", "deleted")` projects only the two fields
+    // (plus the document ID) so each returned stub is minimal, and carrying `deleted`
+    // here removes the second read pass the pending_delete diff used to make. A full
+    // keyset/incremental redesign (storing known ids in a summary doc) would eliminate
+    // the O(n) scan entirely; that larger redesign remains as future work.
+    const existingIdsSnap = await database
+      .collection(`users/${uid}/tweets`)
+      .select("referenced", "deleted")
+      .get();
+    // Quoted-tweet body docs are stored referenced=true and are NOT the user's
+    // bookmarks, so they are never echoed in this poll's response (never in seenIds).
+    // Excluding them here keeps the diff from flagging every quoted body
+    // pending_delete on every poll.
+    const existingIds = new Set<string>();
+    const deletedSet = new Set<string>();
+    for (const d of existingIdsSnap.docs) {
+      const data = (d.data() as Record<string, unknown>) ?? {};
+      if (data.referenced === true) continue;
+      existingIds.add(d.id);
+      if (data.deleted === true) deletedSet.add(d.id);
+    }
+    // Ids collected THIS poll as real bookmarks — a quoted body for one of these must
+    // not be enqueued (path dedup keeps whichever write came first, and a quoted body
+    // processed before its own collected entry would otherwise win).
+    const collectedIds = new Set(collected.map(({ tweet }) => tweet.id));
 
     // Sub-step 4f: batched writes with content-derived composite IDs.
     const writes: Array<[DocumentReference, Record<string, unknown>]> = [];
@@ -427,6 +474,9 @@ export async function runPoll(uid: string, opts: PollOptions = {}): Promise<Poll
         createdAt: normalizeCreatedAt((tweet as Record<string, unknown>).created_at),
         conversationId: (tweet as Record<string, unknown>).conversation_id,
         inReplyToUserId: (tweet as Record<string, unknown>).in_reply_to_user_id,
+        // Explicit so a doc that previously existed only as another tweet's quoted
+        // body (referenced=true) is PROMOTED to a real bookmark by this merge.
+        referenced: false,
         pending_delete: false,
         updatedAt: FieldValue.serverTimestamp(),
         // First-seen / poll observation time. The X v2 bookmarks API exposes no true
@@ -529,13 +579,19 @@ export async function runPoll(uid: string, opts: PollOptions = {}): Promise<Poll
         // `referenced: true` keeps it out of the top-level feed: the Android reader
         // skips referenced docs in getAllTweetIds and the server pending_delete diff
         // excludes them (see sub-step 4g), and the quoted author was already written
-        // by the includes.users loop above. The quoted body is keyed by its own id;
+        // by the includes.users loop above. The quoted body is keyed by its own id and
         // enqueue() dedups by path, so a quote shared by several bookmarked tweets in
-        // one page is written once, and a tweet the user independently bookmarked keeps
-        // its real (referenced-absent) doc because the main loop enqueued it first.
+        // one page is written once.
+        //
+        // A tweet the user bookmarked — in an EARLIER poll (`existingIds`, a stored doc
+        // without `referenced`) or in THIS one (`collectedIds`) — must keep its real doc:
+        // a `{merge: true}` write of `referenced: true` here would silently flip that
+        // bookmark out of every count, diff and client enumeration. Skip the body write
+        // for those ids (the media attribution below is harmless either way).
         if (r.type === "quoted") {
           const qt = includesTweets.find((t) => t.id === r.id);
-          if (qt) {
+          const isRealBookmark = qt !== undefined && (existingIds.has(qt.id) || collectedIds.has(qt.id));
+          if (qt && !isRealBookmark) {
             const qtr = qt as Record<string, unknown>;
             const { public_metrics: _qtMetrics, ...qtWithoutMetrics } = qtr;
             enqueue(database.doc(`users/${uid}/tweets/${qt.id}`), {
@@ -593,27 +649,8 @@ export async function runPoll(uid: string, opts: PollOptions = {}): Promise<Poll
     // When pagination completes naturally (no overlap), the response stream
     // covers everything X has → unseen stored ids are safely flaggable.
     //
-    // Read the pre-write snapshot BEFORE the batch commit so a concurrent poll
-    // that writes new docs between our commit and this read cannot cause those
-    // freshly-written docs to appear as "unseen" in the diff.
-    //
-    // PERF note: `.select("referenced")` projects only the `referenced` field
-    // (plus the document ID) so each returned stub is minimal. A full keyset/
-    // incremental redesign (storing known ids in a summary doc) would eliminate
-    // the O(n) scan entirely; that larger redesign remains as future work.
-    const existingIdsSnap = await database
-      .collection(`users/${uid}/tweets`)
-      .select("referenced")
-      .get();
-    // Quoted-tweet body docs are stored referenced=true and are NOT the user's
-    // bookmarks, so they are never echoed in this poll's response (never in seenIds).
-    // Excluding them here keeps the diff from flagging every quoted body
-    // pending_delete on every poll.
-    const existingIds = new Set(
-      existingIdsSnap.docs
-        .filter((d) => (d.data() as Record<string, unknown>)?.referenced !== true)
-        .map((d) => d.id),
-    );
+    // The pre-write snapshot (`existingIds` / `deletedSet`) was read above, before
+    // the write loop, for exactly this reason.
 
     // Commit writes in 450-op chunks.
     for (let i = 0; i < writes.length; i += BATCH_SIZE) {
@@ -639,33 +676,8 @@ export async function runPoll(uid: string, opts: PollOptions = {}): Promise<Poll
     }
 
     if (missingNow.length > 0) {
-      // Read the `deleted` precondition for every candidate via chunked `in`
-      // queries — 30 ids per query is the Firestore documentId-in cap. One
-      // RPC per chunk; up to 30 docs returned. Replaces a serial loop of
-      // 3,000+ individual docRef.get() calls.
-      const IN_CHUNK = 30;
-      const idChunks: string[][] = [];
-      for (let i = 0; i < missingNow.length; i += IN_CHUNK) {
-        idChunks.push(missingNow.slice(i, i + IN_CHUNK));
-      }
-      const snaps = await Promise.all(
-        idChunks.map((ids) =>
-          database
-            .collection(`users/${uid}/tweets`)
-            .where(FieldPath.documentId(), "in", ids)
-            .select("deleted")
-            .get(),
-        ),
-      );
-      const deletedSet = new Set<string>();
-      for (const snap of snaps) {
-        for (const d of snap.docs) {
-          if ((d.data() as Record<string, unknown>)?.deleted === true) {
-            deletedSet.add(d.id);
-          }
-        }
-      }
-
+      // The `deleted` precondition comes from the single projected scan above —
+      // no second read pass over every candidate.
       const pdWrites: Array<[DocumentReference, Record<string, unknown>]> = [];
       for (const id of missingNow) {
         if (deletedSet.has(id)) continue;

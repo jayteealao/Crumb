@@ -61,7 +61,6 @@ class AllBookmarksScreenTest {
                     onCardClick = {},
                     onLongPress = { _, _ -> },
                     onConnectAccountClick = {},
-                    onLoadTags = {},
                     onLoadTwitterTags = {},
                     onLoadRedditTags = {},
                 )
@@ -83,7 +82,6 @@ class AllBookmarksScreenTest {
                     onCardClick = {},
                     onLongPress = { _, _ -> },
                     onConnectAccountClick = {},
-                    onLoadTags = {},
                     onLoadTwitterTags = {},
                     onLoadRedditTags = {},
                 )
@@ -107,7 +105,6 @@ class AllBookmarksScreenTest {
                     onCardClick = {},
                     onLongPress = { _, _ -> },
                     onConnectAccountClick = { fired = true },
-                    onLoadTags = {},
                     onLoadTwitterTags = {},
                     onLoadRedditTags = {},
                 )
@@ -196,7 +193,6 @@ class AllBookmarksScreenTest {
                     onCardClick = {},
                     onLongPress = { _, _ -> },
                     onConnectAccountClick = {},
-                    onLoadTags = {},
                     onLoadTwitterTags = {},
                     onLoadRedditTags = {},
                     onVideoExpand = onVideoExpand,
@@ -252,7 +248,6 @@ class AllBookmarksScreenTest {
                     onCardClick = { tapped.add(it) },
                     onLongPress = { _, _ -> },
                     onConnectAccountClick = {},
-                    onLoadTags = {},
                     onLoadTwitterTags = {},
                     onLoadRedditTags = {},
                 )

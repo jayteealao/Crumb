@@ -1,4 +1,6 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
+
+import { assertAllowlisted } from "../lib/allowlist";
 import { logger } from "firebase-functions/v2";
 
 /**
@@ -29,6 +31,7 @@ export const disconnectX = onCall(async (request) => {
   if (!request.auth) {
     throw new HttpsError("unauthenticated", "Sign-in required");
   }
+  await assertAllowlisted(request.auth);
 
   const uid = request.auth.uid;
   const { deleteRefreshToken } = await import("../lib/secrets");

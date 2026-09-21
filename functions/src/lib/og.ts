@@ -448,7 +448,22 @@ export async function fetchOpenGraph(
     }, undefined);
     const title = r.ogTitle ?? r.twitterTitle ?? r.dcTitle ?? jsonLdTitle;
     const description = r.ogDescription ?? r.twitterDescription;
-    let image = r.ogImage?.[0]?.url ?? r.twitterImage?.[0]?.url ?? jsonLdImage;
+    // Every candidate comes from attacker-controlled HTML and is loaded verbatim by the
+    // Android client, so apply the same literal SSRF/scheme gate the favicon, oEmbed
+    // thumbnail and vendor image paths already pass (no file://, content://, RFC1918…).
+    // A candidate may be page-relative: resolve it against the final URL first.
+    const safeImage = (candidate: string | undefined): string | undefined => {
+      if (!candidate) return undefined;
+      let resolved: string;
+      try {
+        resolved = new URL(candidate, fetched.finalUrl).href;
+      } catch {
+        return undefined;
+      }
+      return isSafePublicUrl(resolved) ? resolved : undefined;
+    };
+    let image =
+      safeImage(r.ogImage?.[0]?.url) ?? safeImage(r.twitterImage?.[0]?.url) ?? safeImage(jsonLdImage);
 
     // no_meta favicon fallback: derive an icon from the favicon when no structured
     // image is available. Spike confirmed ogs already covers <title> → ogTitle, so

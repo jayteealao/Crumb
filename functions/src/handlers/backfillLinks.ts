@@ -1,4 +1,6 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
+
+import { assertAllowlisted } from "../lib/allowlist";
 import { logger } from "firebase-functions/v2";
 import type { QueryDocumentSnapshot } from "firebase-admin/firestore";
 
@@ -38,6 +40,7 @@ export const backfillTweetLinks = onCall(
     if (!request.auth) {
       throw new HttpsError("unauthenticated", "Sign-in required");
     }
+    await assertAllowlisted(request.auth);
     const uid = request.auth.uid;
 
     // Validate optional request params.

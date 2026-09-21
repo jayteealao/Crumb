@@ -21,9 +21,13 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Crumbs"
         tools:targetApi="31">
+        <!-- singleTask: the OAuth redirect from the Custom Tab re-enters the EXISTING instance
+             via onNewIntent (clearing the tab above it) instead of stacking a second
+             MainActivity whose onCreate would dispatch the deep link before any collector. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTask"
             android:label="@string/app_name"
             android:theme="@style/Theme.Crumbs">
             <intent-filter>

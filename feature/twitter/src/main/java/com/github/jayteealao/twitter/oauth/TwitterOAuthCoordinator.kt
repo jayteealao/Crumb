@@ -25,8 +25,17 @@ import javax.inject.Singleton
  *   4. launch Chrome Custom Tabs at the X authorize URL,
  *   5. consume the deep-link redirect (`crumbs://graphitenerd.xyz/x-oauth-*`).
  *
- * The verifier is *never* placed on the redirect URL — it lives only inside
- * the HMAC-signed state JWT minted server-side. See RFC 9700 / OAuth 2.1.
+ * The verifier is *never* placed on the redirect URL — nor inside the `state`
+ * (which is signed, not encrypted, and travels on the authorize/callback URLs):
+ * `mintOAuthState` stores it server-side keyed by the state's nonce and
+ * `oauthCallback` consumes it there. See RFC 7636 §4.1 / RFC 9700 / OAuth 2.1.
+ *
+ * Results are delivered on a `replay = 1` flow: the redirect can arrive in a NEW
+ * activity instance (process death while in the Custom Tab, a low-memory kill),
+ * whose `onCreate` dispatches the deep link before any collector exists — a
+ * replay-less flow dropped the event and left the user on the Connect screen
+ * although the server had linked the account. Consumers call [consume] once
+ * they have handled a result so a later subscriber does not replay it.
  */
 @Singleton
 class TwitterOAuthCoordinator
@@ -34,8 +43,14 @@ class TwitterOAuthCoordinator
     constructor(
         private val functions: FirebaseFunctions,
     ) {
-        private val _results = MutableSharedFlow<OAuthResult>(replay = 0, extraBufferCapacity = 1)
+        private val _results = MutableSharedFlow<OAuthResult>(replay = 1, extraBufferCapacity = 1)
         val results: SharedFlow<OAuthResult> = _results.asSharedFlow()
+
+        /** Drop the replayed result once a consumer has acted on it. */
+        @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+        fun consume() {
+            _results.resetReplayCache()
+        }
 
         suspend fun launchAuthorize(activity: Activity) {
             val verifier = generateCodeVerifier()

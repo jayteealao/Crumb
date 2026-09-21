@@ -1,6 +1,7 @@
 package com.github.jayteealao.crumbs.auth
 
 import android.content.Context
+import com.github.jayteealao.crumbs.db.AppDatabase
 import com.github.jayteealao.twitter.data.TwitterSyncEnqueuer
 import com.google.android.gms.tasks.Tasks
 import com.google.firebase.FirebaseNetworkException
@@ -10,6 +11,7 @@ import com.google.firebase.auth.FirebaseAuthUserCollisionException
 import dagger.Lazy
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -39,6 +41,7 @@ class FirebaseAuthGatewayTest {
     private lateinit var auth: FirebaseAuth
     private lateinit var context: Context
     private lateinit var syncEnqueuer: Lazy<TwitterSyncEnqueuer>
+    private lateinit var database: AppDatabase
     private lateinit var gateway: FirebaseAuthGateway
 
     @Before
@@ -53,7 +56,8 @@ class FirebaseAuthGatewayTest {
             }
         context = mockk(relaxed = true)
         syncEnqueuer = Lazy { mockk(relaxed = true) }
-        gateway = FirebaseAuthGateway(auth, context, syncEnqueuer)
+        database = mockk(relaxed = true)
+        gateway = FirebaseAuthGateway(auth, context, syncEnqueuer, Lazy { database })
     }
 
     // -------------------------------------------------------------------------
@@ -235,5 +239,13 @@ class FirebaseAuthGatewayTest {
             val result = gateway.linkGoogleToCurrentUser("bad-token")
 
             assertEquals(AuthResult.InvalidCredentials, result)
+        }
+
+    @Test
+    fun `signOut wipes the local Room corpus so the next account never sees it`() =
+        runTest {
+            gateway.signOut()
+
+            verify(exactly = 1) { database.clearAllTables() }
         }
 }

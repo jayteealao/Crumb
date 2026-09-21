@@ -38,6 +38,9 @@ $logProc = Start-Process -PassThru -NoNewWindow -FilePath "lazylogcat" `
     -RedirectStandardOutput $logFile
 
 Write-Host "==> Running Maestro flows"
+# Keep this list in step with scripts/run-maestro.sh: the seeded, session-free smoke
+# set. Flows that need a live signed-in device (sign_in_google, the incremental_sync_*
+# pair, upgrade_install) are run by hand.
 $flows = @(
     "maestro\happy_path.yaml",
     "maestro\long_press.yaml",
@@ -45,9 +48,7 @@ $flows = @(
     "maestro\sync_error.yaml",
     "maestro\search_screen.yaml",
     "maestro\thread_detail.yaml",
-    "maestro\thread_flag.yaml",
-    "maestro\incremental_sync_visibility.yaml",
-    "maestro\incremental_sync_resume.yaml"
+    "maestro\thread_flag.yaml"
 )
 & maestro test @flows
 $maestroExit = $LASTEXITCODE

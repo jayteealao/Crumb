@@ -26,7 +26,12 @@ class CrumbApplication :
     ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
-        Timber.plant(Timber.DebugTree())
+        // Debug builds only: the sync / backfill / Firestore paths log per batch and per
+        // tweet with string interpolation, which is pure overhead (and a data trail in
+        // logcat) on a release build.
+        if (BuildConfig.DEBUG) {
+            Timber.plant(Timber.DebugTree())
+        }
 
         registerSyncNotificationChannels()
 
