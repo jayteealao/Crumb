@@ -16,6 +16,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -58,7 +59,8 @@ data class TwitterBookmarksUiState(
  *
  * @param uiState Snapshot of login state, refresh indicator, and the tag map.
  * @param pagedBookmarks Paged [TweetData] from the database, or `null` when the user is not logged in.
- * @param onCardClick Called with the source URL when the user taps a bookmark card.
+ * @param onOpenDetail Called with the [Bookmark] when the user taps a bookmark card; the host opens
+ *   the in-app tweet detail.
  * @param onLongPress Called with the [Bookmark] and screen-space anchor on long-press for the action overlay.
  * @param onLoadTags Called with a single tweet id to lazily load its tags (legacy single-item path).
  * @param onLoadTagsForIds Called with a batch of tweet ids when a new page snapshot is visible.
@@ -91,7 +93,7 @@ data class TwitterBookmarksUiState(
 fun TwitterBookmarksScreen(
     uiState: TwitterBookmarksUiState,
     pagedBookmarks: LazyPagingItems<TweetData>?,
-    onCardClick: (String) -> Unit,
+    onOpenDetail: (Bookmark) -> Unit,
     onLongPress: (Bookmark, Offset) -> Unit,
     onLoadTags: (String) -> Unit,
     onLoadTagsForIds: (List<String>) -> Unit,
@@ -232,7 +234,7 @@ fun TwitterBookmarksScreen(
                         val cardPlayer = if (!videoViewerOpen && id == activeVideoId) videoPlayer else null
                         CrumbsBookmarkCard(
                             bookmark = bookmark,
-                            onCardClick = onCardClick,
+                            onCardClick = { onOpenDetail(bookmark) },
                             onLongPress = onLongPress,
                             onConfirmDeletePending = onConfirmDeletePending,
                             onCancelDeletePending = onCancelDeletePending,
@@ -318,6 +320,8 @@ private data class ImageViewerTarget(
  * @param navController Used to navigate to the ConnectX destination from the logged-out empty state.
  * @param contentPadding Padding from the parent scaffold passed down to the lazy list.
  * @param onLongPress Called with the [Bookmark] and screen-space anchor when a card is long-pressed.
+ * @param onOpenDetail Called with the bookmark id when a card is tapped; the host navigates to the
+ *   tweet detail, because this module cannot see the app navigation graph.
  * @param twitterAuthCode OAuth auth code forwarded from the deep-link intent, if present.
  * @param bookmarksViewModel Provides paging data, sync status, and tag/delete operations.
  * @param loginViewModel Provides legacy access-token state (kept for parity with the Reddit path).
@@ -327,6 +331,7 @@ fun TwitterBookmarksRoute(
     navController: NavController,
     contentPadding: PaddingValues,
     onLongPress: (Bookmark, Offset) -> Unit,
+    onOpenDetail: (String) -> Unit,
     twitterAuthCode: String? = "",
     bookmarksViewModel: BookmarksViewModel = hiltViewModel(),
     loginViewModel: LoginViewModel = hiltViewModel(),
@@ -355,11 +360,17 @@ fun TwitterBookmarksRoute(
 
     // Server-side polling owns initial fetch (dailyPoll / triggerPoll fan-out
     // from oauthCallback). The local Firestore one-shot read in Repository.init
-    // hydrates the UI on app start.
+    // hydrates the UI on app start. Once per login, not once per entry into
+    // composition: a return from the tweet detail re-enters this route, and
+    // without the gate every return started a sync poll and showed the refresh
+    // indicator over the feed the user just left.
+    var refreshedForLogin by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(loggedIn) {
-        if (loggedIn) {
+        if (loggedIn && !refreshedForLogin) {
             bookmarksViewModel.refresh()
+            refreshedForLogin = true
         }
+        if (!loggedIn) refreshedForLogin = false
     }
 
     TwitterBookmarksScreen(
@@ -370,10 +381,7 @@ fun TwitterBookmarksRoute(
                 tagsMap = tagsMap,
             ),
         pagedBookmarks = if (loggedIn) pagedBookmarks else null,
-        onCardClick = { url ->
-            val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
-            context.startActivity(intent)
-        },
+        onOpenDetail = { bookmark -> onOpenDetail(bookmark.id) },
         onLongPress = onLongPress,
         onLoadTags = { id -> bookmarksViewModel.loadTagsForTweet(id) },
         onLoadTagsForIds = { ids -> bookmarksViewModel.loadTagsForItems(ids) },
@@ -387,8 +395,8 @@ fun TwitterBookmarksRoute(
         onRequestMediaRefetch = { id -> bookmarksViewModel.refetchMediaIfMissing(id) },
         // Link preview tap → open the outbound destination in the EXTERNAL browser
         // (not Custom Tabs, per the AC). CATEGORY_BROWSABLE + an ActivityNotFound
-        // guard mirror the standard external-link launch; the whole-card tap keeps
-        // the tweet-permalink behaviour via onCardClick above.
+        // guard mirror the standard external-link launch; the whole-card tap opens
+        // the in-app tweet detail via onOpenDetail above.
         onLinkClick = { url ->
             val intent =
                 Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
@@ -398,8 +406,8 @@ fun TwitterBookmarksRoute(
         },
         onRequestLinkRefetch = { id -> bookmarksViewModel.refetchLinksIfMissing(id) },
         // Quoted sub-card tap → open the quoted tweet's permalink in the EXTERNAL
-        // browser (mirrors onLinkClick); the whole-card tap keeps the parent permalink
-        // via onCardClick above. The non-consuming gesture in the card routes them apart.
+        // browser (mirrors onLinkClick); the whole-card tap opens the in-app tweet detail
+        // via onOpenDetail above. The non-consuming gesture in the card routes them apart.
         onQuoteClick = { url ->
             val intent =
                 Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
@@ -433,7 +441,7 @@ private fun PreviewTwitterEmptyLight() {
         TwitterBookmarksScreen(
             uiState = TwitterBookmarksUiState(loggedIn = false),
             pagedBookmarks = null,
-            onCardClick = {},
+            onOpenDetail = {},
             onLongPress = { _, _ -> },
             onLoadTags = {},
             onLoadTagsForIds = {},
@@ -450,7 +458,7 @@ private fun PreviewTwitterEmptyDark() {
         TwitterBookmarksScreen(
             uiState = TwitterBookmarksUiState(loggedIn = false),
             pagedBookmarks = null,
-            onCardClick = {},
+            onOpenDetail = {},
             onLongPress = { _, _ -> },
             onLoadTags = {},
             onLoadTagsForIds = {},

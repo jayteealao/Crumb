@@ -13,16 +13,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.github.jayteealao.crumbs.designsystem.components.CrumbsBookmarkCard
 import com.github.jayteealao.crumbs.designsystem.components.CrumbsFilterBar
+import com.github.jayteealao.crumbs.designsystem.components.CrumbsSnackbar
 import com.github.jayteealao.crumbs.designsystem.components.CrumbsTopBar
 import com.github.jayteealao.crumbs.designsystem.components.TopBarAction
 import com.github.jayteealao.crumbs.designsystem.layouts.HomeScaffold
@@ -39,21 +44,41 @@ import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 
 /**
- * Displays a Twitter thread: the root bookmark as a full card followed by compact numbered reply
- * rows. Uses [HomeScaffold] with the filter bar showing "VIEWING THREAD" and no bottom nav bar.
+ * Tweet detail: the root bookmark as a full card, with every line of its body, its media,
+ * quoted tweet, and link preview as the feed card renders them. A thread adds compact numbered
+ * reply rows below the root; a single tweet shows only the root card. Uses [HomeScaffold] with
+ * no bottom nav bar.
+ *
+ * A bookmark is a thread when its loaded replies are not empty or its [Bookmark.isThread] flag
+ * is set. The filter bar shows the bookmark number, `VIEWING TWEET` or `VIEWING THREAD`, and the
+ * `OPEN ↗` cell, which is the screen's control for the system view intent. While loading, the
+ * filter cell is blank so a thread never flashes `VIEWING TWEET`.
  *
  * @param uiState One of [ThreadDetailUiState.Loading], [ThreadDetailUiState.Error], or
  *   [ThreadDetailUiState.Loaded]; drives which body content is shown.
  * @param onClose Called when the user taps the close action in the top bar to pop this destination.
- * @param onRootCardClick Called with the root [Bookmark] when the user taps the root card to open its URL.
+ * @param onOpenExternal Called when the user taps the `OPEN ↗` cell; the caller starts the view intent.
+ * @param onRootCardLongPress Called with the root [Bookmark] and the press anchor; the caller mounts
+ *   the actions overlay.
+ * @param onLinkClick Called with the outbound URL when the user taps an inline link or the link preview.
+ * @param onQuoteClick Called with the quoted tweet's permalink when the user taps the quoted sub-card.
+ * @param onImageClick Called with the tapped image index when the user taps a photo in the media grid.
+ * @param snackbarHostState Hosts the undo snackbar after a DELETE from the actions overlay.
  */
 @Composable
 fun ThreadDetailScreen(
     uiState: ThreadDetailUiState,
     onClose: () -> Unit,
-    onRootCardClick: (Bookmark) -> Unit,
+    onOpenExternal: () -> Unit,
+    onRootCardLongPress: (Bookmark, Offset) -> Unit = { _, _ -> },
+    onLinkClick: (String) -> Unit = {},
+    onQuoteClick: (String) -> Unit = {},
+    onImageClick: (Int) -> Unit = {},
+    snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
     modifier: Modifier = Modifier,
 ) {
+    val loaded = uiState as? ThreadDetailUiState.Loaded
+    val isThread = loaded != null && (loaded.replies.isNotEmpty() || loaded.root.isThread)
     HomeScaffold(
         modifier = modifier.testTag("thread-detail-screen"),
         topBar = {
@@ -64,23 +89,42 @@ fun ThreadDetailScreen(
             )
         },
         filterBar = {
-            // Use the existing filter bar surface to host the brutalist
-            // "VIEWING THREAD" cell; countLabel + sortLabel stay blank because
-            // ThreadDetail has no count/sort affordances.
+            // The filter bar hosts the detail chrome: the bookmark number in the count cell,
+            // what is being viewed in the filter cell, and the OPEN control in the sort cell.
             CrumbsFilterBar(
-                countLabel = "",
-                filterLabel = "VIEWING THREAD",
-                sortLabel = "",
+                countLabel = loaded?.let { "%03d".format(it.root.dbNumber) } ?: "",
+                filterLabel =
+                    when {
+                        loaded == null -> ""
+                        isThread -> "VIEWING THREAD"
+                        else -> "VIEWING TWEET"
+                    },
+                sortLabel = "OPEN ↗",
                 onFilterClick = {},
-                onSortClick = {},
+                onSortClick = onOpenExternal,
+                sortAccent = true,
                 modifier = Modifier.testTag("thread-detail-filterbar"),
             )
+        },
+        snackbarHost = {
+            SnackbarHost(hostState = snackbarHostState) { data ->
+                CrumbsSnackbar(
+                    message = data.visuals.message,
+                    actionLabel = data.visuals.actionLabel,
+                    onAction = { data.performAction() },
+                    modifier = Modifier.testTag("snackbar"),
+                )
+            }
         },
         bottomBar = {},
     ) { padding ->
         ThreadDetailBody(
             uiState = uiState,
-            onRootCardClick = onRootCardClick,
+            isThread = isThread,
+            onRootCardLongPress = onRootCardLongPress,
+            onLinkClick = onLinkClick,
+            onQuoteClick = onQuoteClick,
+            onImageClick = onImageClick,
             modifier =
                 Modifier
                     .fillMaxSize()
@@ -92,7 +136,11 @@ fun ThreadDetailScreen(
 @Composable
 private fun ThreadDetailBody(
     uiState: ThreadDetailUiState,
-    onRootCardClick: (Bookmark) -> Unit,
+    isThread: Boolean,
+    onRootCardLongPress: (Bookmark, Offset) -> Unit,
+    onLinkClick: (String) -> Unit,
+    onQuoteClick: (String) -> Unit,
+    onImageClick: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val typography = LocalCrumbsTypography.current
@@ -129,7 +177,11 @@ private fun ThreadDetailBody(
                 LoadedThread(
                     root = uiState.root,
                     replies = uiState.replies,
-                    onRootCardClick = onRootCardClick,
+                    isThread = isThread,
+                    onRootCardLongPress = onRootCardLongPress,
+                    onLinkClick = onLinkClick,
+                    onQuoteClick = onQuoteClick,
+                    onImageClick = onImageClick,
                 )
             }
         }
@@ -140,7 +192,11 @@ private fun ThreadDetailBody(
 private fun LoadedThread(
     root: Bookmark,
     replies: ImmutableList<Bookmark>,
-    onRootCardClick: (Bookmark) -> Unit,
+    isThread: Boolean,
+    onRootCardLongPress: (Bookmark, Offset) -> Unit,
+    onLinkClick: (String) -> Unit,
+    onQuoteClick: (String) -> Unit,
+    onImageClick: (Int) -> Unit,
 ) {
     val spacing = LocalCrumbsSpacing.current
     LazyColumn(
@@ -160,18 +216,25 @@ private fun LoadedThread(
         item("root") {
             CrumbsBookmarkCard(
                 bookmark = root,
-                onCardClick = { onRootCardClick(root) },
+                // The tweet is already open; the OPEN cell and the long-press OPEN action keep
+                // the system view intent one tap away, so the card body itself is inert.
+                onCardClick = {},
+                onLongPress = onRootCardLongPress,
+                onLinkClick = onLinkClick,
+                onQuoteClick = onQuoteClick,
+                onImageClick = onImageClick,
                 index = 0,
                 isExpanded = true,
-                indexOverride = "THREAD · ${replies.size} ↕",
+                invertIndex = true,
+                indexOverride = if (isThread) "THREAD · ${replies.size} ↕" else "%03d".format(root.dbNumber),
                 modifier = Modifier.testTag("thread-root-card"),
             )
         }
-        if (replies.isEmpty()) {
+        if (isThread && replies.isEmpty()) {
             item("empty-replies") {
                 EmptyRepliesNote()
             }
-        } else {
+        } else if (replies.isNotEmpty()) {
             itemsIndexed(replies, key = { _, r -> r.id }) { index, reply ->
                 ThreadReplyRow(
                     index = index + 1,
@@ -180,6 +243,7 @@ private fun LoadedThread(
                 )
             }
         }
+        // A single tweet adds nothing after the root card.
     }
 }
 
@@ -273,7 +337,7 @@ private fun PreviewThreadLoadedLight() {
                         ),
                 ),
             onClose = {},
-            onRootCardClick = {},
+            onOpenExternal = {},
         )
     }
 }
@@ -289,7 +353,7 @@ private fun PreviewThreadEmptyDark() {
                     replies = persistentListOf(),
                 ),
             onClose = {},
-            onRootCardClick = {},
+            onOpenExternal = {},
         )
     }
 }

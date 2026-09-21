@@ -136,7 +136,7 @@ fun CrumbsNavHost(
                     },
                 ),
         ) {
-            ThreadDetailRoute(navController = navController)
+            ThreadDetailRoute(navController = navController, bookmarksViewModel = bookmarksViewModel)
         }
     }
 }

@@ -19,6 +19,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
@@ -89,7 +90,9 @@ fun HomeRoute(
 ) {
     val context = LocalContext.current
 
-    var selectedTab by remember { mutableStateOf(BottomNavTab.TWITTER) }
+    // Saveable so a return from the tweet detail lands on the tab the user left: the NavHost
+    // removes this destination from composition while the detail is on top.
+    var selectedTab by rememberSaveable { mutableStateOf(BottomNavTab.TWITTER) }
     var isSearchActive by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var twitterBanner by remember { mutableStateOf<BannerState?>(null) }
@@ -464,6 +467,9 @@ fun HomeRoute(
                     bookmarksViewModel = bookmarksViewModel,
                     loginViewModel = loginViewModel,
                     onLongPress = onLongPress,
+                    // The feature module cannot see the app nav graph, so it reports the tap
+                    // and the route text is built here, in the one place that owns it.
+                    onOpenDetail = { id -> navController.navigate(detailRoute(id)) },
                 )
             }
 
@@ -482,6 +488,7 @@ fun HomeRoute(
                     bookmarksViewModel = bookmarksViewModel,
                     redditViewModel = redditViewModel,
                     onLongPress = onLongPress,
+                    navController = navController,
                 )
             }
 

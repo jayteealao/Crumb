@@ -2,7 +2,9 @@ package com.github.jayteealao.crumbs.screens
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import com.dropbox.differ.SimpleImageComparator
 import com.github.jayteealao.crumbs.designsystem.theme.CrumbsTheme
 import com.github.jayteealao.crumbs.models.Bookmark
@@ -11,6 +13,7 @@ import com.github.jayteealao.crumbs.models.ContentType
 import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.captureRoboImage
 import kotlinx.collections.immutable.persistentListOf
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -117,6 +120,37 @@ class SearchScreenTest {
         composeTestRule
             .onRoot()
             .captureRoboImage("src/test/screenshots/SearchScreen_results_light.png", options)
+    }
+
+    // AC-2: a tap on a hit reports the whole Bookmark, so the route can open the in-app detail.
+    @Test
+    fun resultTap_reportsBookmark() {
+        var tapped: Bookmark? = null
+        composeTestRule.setContent {
+            CrumbsTheme(darkTheme = false) {
+                SearchScreen(
+                    query = "compose",
+                    uiState =
+                        SearchUiState.Results(
+                            query = "compose",
+                            hits =
+                                persistentListOf(
+                                    sampleBookmark("1", "First hit on compose"),
+                                    sampleBookmark("2", "Second hit text"),
+                                ),
+                        ),
+                    recentSearches = persistentListOf(),
+                    onQueryChange = {},
+                    onSubmit = {},
+                    onBack = {},
+                    onRecentSelected = {},
+                    onBookmarkClick = { tapped = it },
+                )
+            }
+        }
+        composeTestRule.onAllNodesWithTag("search-result-item")[0].performClick()
+        assertEquals("1", tapped?.id)
+        assertEquals(BookmarkSource.Twitter, tapped?.source)
     }
 
     @Test

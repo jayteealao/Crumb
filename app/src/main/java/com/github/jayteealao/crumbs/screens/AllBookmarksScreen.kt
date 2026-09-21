@@ -67,7 +67,8 @@ data class AllBookmarksUiState(
  * @param uiState Connection flags for each source and the shared tag map.
  * @param twitterItems Paged Twitter bookmark data, or `null` when Twitter is not connected.
  * @param redditItems Paged Reddit bookmark data, or `null` when Reddit is not connected.
- * @param onCardClick Called with the source URL when the user taps a bookmark card.
+ * @param onCardClick Called with the [Bookmark] when the user taps a bookmark card; the caller
+ *   decides between the in-app detail (Twitter) and the system view intent (Reddit).
  * @param onLongPress Called with the [Bookmark] and screen-space anchor when the user long-presses a card.
  * @param onConnectAccountClick Called when the user taps the connect-account CTA in the empty state.
  * @param onLoadTags Called with a single bookmark id to lazily load its tags (legacy path).
@@ -95,7 +96,7 @@ fun AllBookmarksScreen(
     uiState: AllBookmarksUiState,
     twitterItems: LazyPagingItems<TweetData>?,
     redditItems: LazyPagingItems<RedditPostData>?,
-    onCardClick: (String) -> Unit,
+    onCardClick: (Bookmark) -> Unit,
     onLongPress: (Bookmark, Offset) -> Unit,
     onConnectAccountClick: () -> Unit,
     onLoadTags: (String) -> Unit,
@@ -213,7 +214,7 @@ fun AllBookmarksScreen(
                     }
                     CrumbsBookmarkCard(
                         bookmark = bookmark,
-                        onCardClick = onCardClick,
+                        onCardClick = { onCardClick(bookmark) },
                         onLongPress = onLongPress,
                         // Twitter rows show the rowid the feed query surfaces, as on the
                         // Twitter tab; Reddit rows have dbNumber = 0 and keep 000.
@@ -253,7 +254,7 @@ fun AllBookmarksScreen(
                 ) { bookmark ->
                     CrumbsBookmarkCard(
                         bookmark = bookmark,
-                        onCardClick = onCardClick,
+                        onCardClick = { onCardClick(bookmark) },
                         onLongPress = onLongPress,
                         indexOverride = "%03d".format(bookmark.dbNumber),
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
@@ -353,7 +354,8 @@ private fun <T : Any> androidx.compose.foundation.lazy.LazyListScope.renderPagin
  *   Twitter section is only treated as connected once the account is actually linked.
  * @param redditViewModel Provides Reddit login state and paging data.
  * @param bookmarksViewModel Provides Twitter paging data and tag operations.
- * @param navController Used to navigate to the login screen from the empty-state CTA.
+ * @param navController Used to open the tweet detail from a Twitter card tap and to reach the
+ *   login screen from the empty-state CTA.
  */
 @Composable
 fun AllBookmarksRoute(
@@ -400,9 +402,11 @@ fun AllBookmarksRoute(
             ),
         twitterItems = if (twitterLinked) twitterItems else null,
         redditItems = if (redditLoggedIn) redditItems else null,
-        onCardClick = { url ->
-            val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
-            context.startActivity(intent)
+        onCardClick = { bookmark ->
+            when (val action = tapActionFor(bookmark)) {
+                is TapAction.OpenDetail -> navController?.navigate(detailRoute(action.bookmarkId))
+                is TapAction.ViewExternal -> openExternal(context, action.url)
+            }
         },
         onLongPress = onLongPress,
         onConnectAccountClick = {

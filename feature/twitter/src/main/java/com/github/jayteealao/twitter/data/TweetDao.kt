@@ -319,7 +319,9 @@ interface TweetDao {
      * All bookmarked tweets sharing the given Twitter conversation id, ordered
      * chronologically. Backs the ThreadDetail reply rendering — the root is
      * filtered out at the VM layer (the conversation includes the root tweet
-     * by definition). Tombstone-aware so deleted replies do not surface.
+     * by definition). Tombstone-aware so deleted replies do not surface, and
+     * bookmarked-only (`referenced = 0`) so a quoted body stored in the same
+     * conversation is not a reply row.
      */
     @Transaction
     @Query(
@@ -327,6 +329,7 @@ interface TweetDao {
         SELECT t.rowid AS db_rowid, t.* FROM tweetEntity t
         LEFT JOIN deleted_bookmarks d ON t.id = d.bookmarkId AND d.source = 'twitter'
         WHERE t.conversation_id = :conversationId
+          AND t.referenced = 0
           AND d.bookmarkId IS NULL
         ORDER BY t.created_at ASC
         """,

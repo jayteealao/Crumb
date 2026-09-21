@@ -1,19 +1,16 @@
 package com.github.jayteealao.crumbs.screens
 
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
-import com.github.jayteealao.crumbs.Screens
 
 /**
  * Navigation entry point for the search destination. Hoists [SearchViewModel] state into
- * [SearchScreen] and routes user actions back to the VM or the navigation graph. Bookmark taps
- * navigate to ThreadDetail for Twitter threads; all other bookmarks open via Intent.ACTION_VIEW.
+ * [SearchScreen] and routes user actions back to the VM or the navigation graph. A tap on a
+ * Twitter hit opens the in-app tweet detail; a Reddit hit opens via Intent.ACTION_VIEW.
  *
  * @param navController Used to pop back to the home feed or navigate forward to ThreadDetail.
  * @param viewModel Provides query state, search results, and recent-search history.
@@ -38,11 +35,9 @@ fun SearchRoute(
         onRecentSelected = viewModel::onRecentSearchSelected,
         onBookmarkClick = { bookmark ->
             viewModel.onSearchSubmitted()
-            if (bookmark.isThread) {
-                navController.navigate("${Screens.THREADDETAIL.name}?bookmarkId=${bookmark.id}")
-            } else {
-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(bookmark.sourceUrl))
-                runCatching { context.startActivity(intent) }
+            when (val action = tapActionFor(bookmark)) {
+                is TapAction.OpenDetail -> navController.navigate(detailRoute(action.bookmarkId))
+                is TapAction.ViewExternal -> openExternal(context, action.url)
             }
         },
     )

@@ -8,11 +8,16 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.paging.LoadState
+import androidx.paging.LoadStates
 import androidx.paging.PagingData
 import androidx.paging.compose.collectAsLazyPagingItems
 import com.dropbox.differ.SimpleImageComparator
 import com.github.jayteealao.crumbs.designsystem.theme.CrumbsTheme
 import com.github.jayteealao.crumbs.models.Bookmark
+import com.github.jayteealao.crumbs.models.BookmarkSource
+import com.github.jayteealao.reddit.models.RedditPostData
+import com.github.jayteealao.reddit.models.RedditPostEntity
 import com.github.jayteealao.twitter.models.TweetData
 import com.github.jayteealao.twitter.models.TweetEntity
 import com.github.jayteealao.twitter.models.TweetMediaEntity
@@ -202,6 +207,64 @@ class AllBookmarksScreenTest {
         composeTestRule.waitUntil(5_000) {
             composeTestRule.onAllNodesWithTag("bookmark-card").fetchSemanticsNodes().isNotEmpty()
         }
+    }
+
+    private fun redditPost(id: String) =
+        RedditPostData(
+            post =
+                RedditPostEntity(
+                    id = id,
+                    name = "t3_$id",
+                    title = "A saved post",
+                    selftext = "Body of the saved post.",
+                    author = "someone",
+                    subreddit = "androiddev",
+                    subredditPrefixed = "r/androiddev",
+                    createdUtc = 1_700_000_000L,
+                    url = "https://reddit.com/r/androiddev/$id",
+                    permalink = "/r/androiddev/$id",
+                    thumbnail = null,
+                    numComments = 3,
+                    score = 12,
+                    isSelf = true,
+                    isVideo = false,
+                    domain = "self.androiddev",
+                    linkFlairText = null,
+                    gilded = 0,
+                    over18 = false,
+                ),
+        )
+
+    // AC-2 / AC-9: a card tap reports the whole Bookmark, so the route can send a Twitter
+    // card to the in-app detail and a Reddit card to the system view intent.
+    @Test
+    fun populatedFeed_tap_reportsBookmarkWithSource() {
+        val tapped = mutableListOf<Bookmark>()
+        val settled = LoadStates(LoadState.NotLoading(true), LoadState.NotLoading(true), LoadState.NotLoading(true))
+        composeTestRule.setContent {
+            CrumbsTheme(darkTheme = false) {
+                AllBookmarksScreen(
+                    uiState = AllBookmarksUiState(twitterConnected = true, redditConnected = true),
+                    // Settled load states so no skeleton row sits above the cards and both
+                    // sections fit the viewport (a lazy row off screen has no node to click).
+                    twitterItems = flowOf(PagingData.from(listOf(legacyVideoTweet("video-1")), settled)).collectAsLazyPagingItems(),
+                    redditItems = flowOf(PagingData.from(listOf(redditPost("post-1")), settled)).collectAsLazyPagingItems(),
+                    onCardClick = { tapped.add(it) },
+                    onLongPress = { _, _ -> },
+                    onConnectAccountClick = {},
+                    onLoadTags = {},
+                    onLoadTwitterTags = {},
+                    onLoadRedditTags = {},
+                )
+            }
+        }
+        composeTestRule.waitUntil(5_000) {
+            composeTestRule.onAllNodesWithTag("bookmark-card").fetchSemanticsNodes().size == 2
+        }
+        composeTestRule.onAllNodesWithTag("bookmark-card")[0].performClick()
+        composeTestRule.onAllNodesWithTag("bookmark-card")[1].performClick()
+        assertEquals(listOf("video-1", "post-1"), tapped.map { it.id })
+        assertEquals(listOf(BookmarkSource.Twitter, BookmarkSource.Reddit), tapped.map { it.source })
     }
 
     @Test
