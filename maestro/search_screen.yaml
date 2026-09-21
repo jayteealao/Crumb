@@ -1,5 +1,10 @@
 # Search-screen happy path — splash → home → trailing search icon →
-# SearchScreen → type → assert hits or empty → back to home.
+# SearchScreen → type → a hit opens the tweet detail and closes back, or the
+# empty state shows → back to home.
+#
+# The query matches debug-tweet-1 ("Brutalist design system ..."). Twitter
+# rows render only once a session exists on the device; without one the
+# search returns no hits and the empty-state branch runs.
 appId: com.github.jayteealao.crumbs
 ---
 - launchApp:
@@ -24,7 +29,7 @@ appId: com.github.jayteealao.crumbs
 
 # --- Open SearchScreen via TopBar trailing icon (TopBarAction.Search) ---
 - tapOn:
-    id: "top-bar-trailing"
+    id: "top-bar-trailing-search"
 - extendedWaitUntil:
     visible:
       id: "search-screen"
@@ -37,12 +42,32 @@ appId: com.github.jayteealao.crumbs
 # --- Type into the search field and wait for either results or empty ---
 - tapOn:
     id: "search-field-input"
-- inputText: "android"
+- inputText: "Brutalist"
 - extendedWaitUntil:
     visible:
       id: "search-results-feed"
     timeout: 5000
     optional: true
+
+# --- A hit opens the in-app tweet detail; close returns to search ---
+- runFlow:
+    when:
+      visible:
+        id: "search-results-feed"
+    commands:
+      - tapOn:
+          id: "search-result-item"
+          index: 0
+      - extendedWaitUntil:
+          visible:
+            id: "thread-detail-screen"
+          timeout: 5000
+      - tapOn:
+          id: "top-bar-trailing-close"
+      - extendedWaitUntil:
+          visible:
+            id: "search-screen"
+          timeout: 5000
 - runFlow:
     when:
       visible:

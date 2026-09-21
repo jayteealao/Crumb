@@ -1,10 +1,12 @@
-# Thread-detail happy path — splash → home → ALL tab → tap into a bookmark
-# card → confirm thread-detail screen → close back to feed.
+# Tweet-detail happy path — splash → home → ALL tab → tap the first bookmark
+# card → the tweet detail screen → long-press the root card (4 actions) →
+# OPEN ↗ hands off to the browser → back → close → feed.
 #
-# The seed action does not guarantee a thread-bearing TweetEntity yet; this
-# flow is tolerant of either reaching ThreadDetailScreen (via a thread card
-# tap) or hitting the source-URL Custom Tabs path (non-thread card → no
-# thread-detail). The "ThreadDetail reachable" half is gated by `optional:`.
+# The seed's first All-tab Twitter card is debug-tweet-1, whose conversation
+# also holds debug-tweet-8, so the detail shows VIEWING THREAD with one reply
+# row. The Twitter section renders only once a session exists on the device;
+# without one the All tab shows Reddit rows only and the card tap starts the
+# view intent instead of the detail. Never taps DELETE.
 appId: com.github.jayteealao.crumbs
 ---
 - launchApp:
@@ -27,7 +29,7 @@ appId: com.github.jayteealao.crumbs
       id: "home-screen"
     timeout: 10000
 
-# --- Walk to the ALL feed where threaded items surface ---
+# --- Walk to the ALL feed ---
 - tapOn:
     id: "nav-tab-all"
 - extendedWaitUntil:
@@ -35,23 +37,44 @@ appId: com.github.jayteealao.crumbs
       id: "all-bookmarks-feed"
     timeout: 5000
 
-# --- Tap the first bookmark card. Threaded cards open ThreadDetailScreen;
-#     non-threaded cards launch the source URL via Custom Tabs.
+# --- Tap the first bookmark card: a Twitter card opens the in-app detail ---
 - tapOn:
     id: "bookmark-card"
     index: 0
+- extendedWaitUntil:
+    visible:
+      id: "thread-detail-screen"
+    timeout: 5000
+- assertVisible:
+    id: "thread-root-card"
 
-# --- Optional thread-detail half of the round-trip ---
-- runFlow:
-    when:
-      visible:
-        id: "thread-detail-screen"
-    commands:
-      - assertVisible:
-          id: "thread-root-card"
-      - tapOn:
-          id: "top-bar-trailing"
-      - extendedWaitUntil:
-          visible:
-            id: "all-bookmarks-feed"
-          timeout: 5000
+# --- Long-press the root card: the 4-action overlay ---
+- longPressOn:
+    id: "thread-root-card"
+- assertVisible: "TAG"
+- assertVisible: "OPEN"
+- assertVisible: "SHARE"
+- assertVisible: "DELETE"
+- back
+- assertNotVisible: "DELETE"
+
+# --- OPEN ↗ in the filter bar starts the view intent; the browser takes the foreground ---
+- tapOn:
+    id: "filter-bar-sort"
+- extendedWaitUntil:
+    notVisible:
+      id: "thread-detail-screen"
+    timeout: 5000
+- back
+- extendedWaitUntil:
+    visible:
+      id: "thread-detail-screen"
+    timeout: 5000
+
+# --- Close returns to the feed ---
+- tapOn:
+    id: "top-bar-trailing-close"
+- extendedWaitUntil:
+    visible:
+      id: "all-bookmarks-feed"
+    timeout: 5000
