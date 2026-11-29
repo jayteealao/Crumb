@@ -94,6 +94,45 @@ class FirebaseAuthViewModelTest {
             val state = vm.uiState.value
             assertTrue("expected Error, got $state", state is AuthUiState.Error)
         }
+
+    @Test
+    fun googleSignIn_unknownFailure_debugShowsCause() =
+        runTest(dispatcher) {
+            coordinator.nextGoogleResult =
+                AuthResult.Unknown(IllegalStateException("Web OAuth client ID not configured"))
+
+            vm.onGoogleSignInClicked(activity)
+            advanceUntilIdle()
+
+            val state = vm.uiState.value
+            assertTrue("expected Error, got $state", state is AuthUiState.Error)
+            val reason = (state as AuthUiState.Error).reason
+            assertTrue(
+                "expected the cause in the debug copy, got $reason",
+                reason.contains("IllegalStateException: Web OAuth client ID not configured"),
+            )
+        }
+
+    @Test
+    fun signInFailureReason_debug_includesCauseTypeAndMessage() {
+        val reason = signInFailureReason(IllegalStateException("Web OAuth client ID not configured"), isDebug = true)
+
+        assertEquals(
+            "Sign in failed. Please try again or contact support if the problem continues. " +
+                "(IllegalStateException: Web OAuth client ID not configured)",
+            reason,
+        )
+    }
+
+    @Test
+    fun signInFailureReason_release_isGenericCopy() {
+        val reason = signInFailureReason(IllegalStateException("Web OAuth client ID not configured"), isDebug = false)
+
+        assertEquals(
+            "Sign in failed. Please try again or contact support if the problem continues.",
+            reason,
+        )
+    }
 }
 
 // Test-only coordinator that bypasses Credential Manager entirely. If the
