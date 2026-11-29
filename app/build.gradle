@@ -9,6 +9,21 @@ plugins {
     id 'org.jmailen.kotlinter'
 }
 
+// Web OAuth client ID consumed by Credential Manager (GetSignInWithGoogleOption).
+// Sourced from the FIREBASE_WEB_OAUTH_CLIENT_ID env var, else local.properties
+// (firebase.webOauthClientId), so the literal is never committed. When both are
+// empty the app short-circuits sign-in with "Web OAuth client ID not configured".
+def webOauthClientId = System.getenv("FIREBASE_WEB_OAUTH_CLIENT_ID")
+if (webOauthClientId == null || webOauthClientId.isEmpty()) {
+    def localProps = new Properties()
+    def localPropsFile = rootProject.file("local.properties")
+    if (localPropsFile.exists()) {
+        localPropsFile.withInputStream { localProps.load(it) }
+        webOauthClientId = localProps.getProperty("firebase.webOauthClientId", "")
+    }
+}
+webOauthClientId = webOauthClientId ?: ''
+
 android {
     namespace 'com.github.jayteealao.crumbs'
     compileSdk 36
@@ -37,20 +52,7 @@ android {
             useSupportLibrary true
         }
 
-        // Web OAuth client ID consumed by Credential Manager (GetSignInWithGoogleOption).
-        // Sourced from FIREBASE_WEB_OAUTH_CLIENT_ID env var or local.properties so
-        // we never commit the literal. Empty in CI causes a NoCredentialException
-        // at sign-in time, surfaced to the UI as a network-class error.
-        def webOauthClientId = System.getenv("FIREBASE_WEB_OAUTH_CLIENT_ID")
-        if (webOauthClientId == null || webOauthClientId.isEmpty()) {
-            def localProps = new Properties()
-            def localPropsFile = rootProject.file("local.properties")
-            if (localPropsFile.exists()) {
-                localPropsFile.withInputStream { localProps.load(it) }
-                webOauthClientId = localProps.getProperty("firebase.webOauthClientId", "")
-            }
-        }
-        buildConfigField "String", "WEB_OAUTH_CLIENT_ID", "\"${webOauthClientId ?: ''}\""
+        buildConfigField "String", "WEB_OAUTH_CLIENT_ID", "\"${webOauthClientId}\""
     }
 
     ksp {
