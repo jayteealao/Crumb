@@ -123,6 +123,34 @@ kotlin {
     }
 }
 
+// Fail a local debug APK build when the Web OAuth client ID is empty: such an APK
+// installs fine but every Google sign-in tap fails before any account picker opens.
+// CI builds debug APKs without the secret, so there the check only warns.
+// Hooked on packageDebug, which assembleDebug, installDebug and Android Studio's Run
+// all go through; unit-test tasks never reach it.
+def checkWebOauthClientId = tasks.register("checkWebOauthClientId") {
+    group = "verification"
+    description = "Checks that the Web OAuth client ID for Google sign-in is configured."
+    def missing = webOauthClientId.isEmpty()
+    def onCi = System.getenv("CI") == "true"
+    doLast {
+        if (!missing) return
+        def message = "Web OAuth client ID for Google sign-in is not configured. " +
+            "Set the FIREBASE_WEB_OAUTH_CLIENT_ID environment variable, or add " +
+            "firebase.webOauthClientId=<client id> to local.properties. Use the Type-3 " +
+            "(web) OAuth client of Firebase project crumbs-a4fdb. Without it, Google " +
+            "sign-in fails before the account picker opens."
+        if (onCi) {
+            logger.warn("warning: ${message}")
+        } else {
+            throw new GradleException(message)
+        }
+    }
+}
+tasks.matching { it.name == "packageDebug" }.configureEach {
+    dependsOn(checkWebOauthClientId)
+}
+
 // Force kotlinx-serialization-core to 1.8.1 on every classpath. Room 2.8.4's
 // room-testing SchemaBundle deserializer invokes KSerializer.typeParametersSerializers(),
 // which does not exist in 1.7.x and trips AbstractMethodError inside
