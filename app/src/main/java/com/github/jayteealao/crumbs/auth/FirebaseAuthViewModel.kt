@@ -129,10 +129,15 @@ class FirebaseAuthViewModel
 private const val GENERIC_SIGN_IN_FAILURE =
     "Sign in failed. Please try again or contact support if the problem continues."
 
+// Debug APKs are also published next to each release for sideloaders, so the cause
+// shown on screen is capped; the full cause is still logged.
+internal const val MAX_CAUSE_MESSAGE_LENGTH = 120
+
 /**
  * The error copy for an unexpected sign-in failure. Release builds show the generic
- * copy only; debug builds append the cause's type and message, so a configuration
- * gap (such as a missing Web OAuth client ID) reads on screen instead of only in logcat.
+ * copy only; debug builds append the cause's type and message (capped at
+ * [MAX_CAUSE_MESSAGE_LENGTH] characters), so a configuration gap (such as a missing
+ * Web OAuth client ID) reads on screen instead of only in logcat.
  */
 internal fun signInFailureReason(
     cause: Throwable?,
@@ -140,6 +145,10 @@ internal fun signInFailureReason(
 ): String {
     if (!isDebug || cause == null) return GENERIC_SIGN_IN_FAILURE
     val type = cause::class.simpleName ?: cause::class.java.name
-    val detail = cause.message?.takeIf { it.isNotBlank() }?.let { "$type: $it" } ?: type
+    val message =
+        cause.message?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            if (it.length > MAX_CAUSE_MESSAGE_LENGTH) it.take(MAX_CAUSE_MESSAGE_LENGTH) + "…" else it
+        }
+    val detail = message?.let { "$type: $it" } ?: type
     return "$GENERIC_SIGN_IN_FAILURE ($detail)"
 }

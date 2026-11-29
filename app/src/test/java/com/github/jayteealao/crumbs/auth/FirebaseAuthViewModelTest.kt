@@ -125,6 +125,19 @@ class FirebaseAuthViewModelTest {
     }
 
     @Test
+    fun signInFailureReason_debug_capsLongCauseMessage() {
+        val longMessage = "x".repeat(MAX_CAUSE_MESSAGE_LENGTH + 50)
+
+        val reason = signInFailureReason(IllegalStateException(longMessage), isDebug = true)
+
+        assertEquals(
+            "Sign in failed. Please try again or contact support if the problem continues. " +
+                "(IllegalStateException: ${"x".repeat(MAX_CAUSE_MESSAGE_LENGTH)}…)",
+            reason,
+        )
+    }
+
+    @Test
     fun signInFailureReason_release_isGenericCopy() {
         val reason = signInFailureReason(IllegalStateException("Web OAuth client ID not configured"), isDebug = false)
 
