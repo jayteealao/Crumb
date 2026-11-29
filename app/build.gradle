@@ -127,7 +127,8 @@ kotlin {
 // installs fine but every Google sign-in tap fails before any account picker opens.
 // CI builds debug APKs without the secret, so there the check only warns.
 // Hooked on packageDebug, which assembleDebug, installDebug and Android Studio's Run
-// all go through; unit-test tasks never reach it.
+// all go through, and on packageDebugBundle, which bundleDebug goes through; unit-test
+// tasks never reach either. The name filter is lazy, so no other task is created early.
 def checkWebOauthClientId = tasks.register("checkWebOauthClientId") {
     group = "verification"
     description = "Checks that the Web OAuth client ID for Google sign-in is configured."
@@ -147,7 +148,7 @@ def checkWebOauthClientId = tasks.register("checkWebOauthClientId") {
         }
     }
 }
-tasks.matching { it.name == "packageDebug" }.configureEach {
+tasks.named { it in ["packageDebug", "packageDebugBundle"] }.configureEach {
     dependsOn(checkWebOauthClientId)
 }
 
