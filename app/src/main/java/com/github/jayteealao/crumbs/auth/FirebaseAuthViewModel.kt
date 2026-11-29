@@ -3,7 +3,7 @@ package com.github.jayteealao.crumbs.auth
 import android.app.Activity
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.github.jayteealao.crumbs.BuildConfig
+import com.github.jayteealao.crumbs.di.DebugBuild
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -18,6 +18,7 @@ class FirebaseAuthViewModel
     constructor(
         private val gateway: AuthGateway,
         private val coordinator: CredentialManagerCoordinator,
+        @param:DebugBuild private val isDebugBuild: Boolean,
     ) : ViewModel() {
         private val _uiState = MutableStateFlow<AuthUiState>(AuthUiState.SignedOut)
         val uiState: StateFlow<AuthUiState> = _uiState.asStateFlow()
@@ -56,7 +57,7 @@ class FirebaseAuthViewModel
 
                     is AuthResult.Unknown -> {
                         Timber.e(result.cause, "Google sign-in failed")
-                        _uiState.value = AuthUiState.Error(signInFailureReason(result.cause))
+                        _uiState.value = AuthUiState.Error(signInFailureReason(result.cause, isDebugBuild))
                     }
                 }
             }
@@ -110,7 +111,7 @@ class FirebaseAuthViewModel
 
                     is AuthResult.Unknown -> {
                         Timber.e(signIn.cause, "Email/password sign-in failed")
-                        _uiState.value = AuthUiState.Error(signInFailureReason(signIn.cause))
+                        _uiState.value = AuthUiState.Error(signInFailureReason(signIn.cause, isDebugBuild))
                     }
                 }
             }
@@ -135,7 +136,7 @@ private const val GENERIC_SIGN_IN_FAILURE =
  */
 internal fun signInFailureReason(
     cause: Throwable?,
-    isDebug: Boolean = BuildConfig.DEBUG,
+    isDebug: Boolean,
 ): String {
     if (!isDebug || cause == null) return GENERIC_SIGN_IN_FAILURE
     val type = cause::class.simpleName ?: cause::class.java.name

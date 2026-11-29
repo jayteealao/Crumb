@@ -36,7 +36,7 @@ class FirebaseAuthViewModelTest {
         Dispatchers.setMain(dispatcher)
         gateway = FakeAuthGateway()
         coordinator = FakeCoordinator(gateway)
-        vm = FirebaseAuthViewModel(gateway, coordinator)
+        vm = FirebaseAuthViewModel(gateway, coordinator, isDebugBuild = true)
         activity = Robolectric.buildActivity(Activity::class.java).get()
     }
 
