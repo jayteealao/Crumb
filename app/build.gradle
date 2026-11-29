@@ -13,13 +13,14 @@ plugins {
 // Sourced from the FIREBASE_WEB_OAUTH_CLIENT_ID env var, else local.properties
 // (firebase.webOauthClientId), so the literal is never committed. When both are
 // empty the app short-circuits sign-in with "Web OAuth client ID not configured".
-def webOauthClientId = System.getenv("FIREBASE_WEB_OAUTH_CLIENT_ID")
-if (webOauthClientId == null || webOauthClientId.isEmpty()) {
+// Values are trimmed, so a whitespace-only value counts as not configured.
+def webOauthClientId = System.getenv("FIREBASE_WEB_OAUTH_CLIENT_ID")?.trim()
+if (!webOauthClientId) {
     def localProps = new Properties()
     def localPropsFile = rootProject.file("local.properties")
     if (localPropsFile.exists()) {
         localPropsFile.withInputStream { localProps.load(it) }
-        webOauthClientId = localProps.getProperty("firebase.webOauthClientId", "")
+        webOauthClientId = localProps.getProperty("firebase.webOauthClientId", "").trim()
     }
 }
 webOauthClientId = webOauthClientId ?: ''
