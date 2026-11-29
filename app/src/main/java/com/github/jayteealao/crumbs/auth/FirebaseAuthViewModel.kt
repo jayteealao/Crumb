@@ -3,6 +3,7 @@ package com.github.jayteealao.crumbs.auth
 import android.app.Activity
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.github.jayteealao.crumbs.BuildConfig
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -55,7 +56,7 @@ class FirebaseAuthViewModel
 
                     is AuthResult.Unknown -> {
                         Timber.e(result.cause, "Google sign-in failed")
-                        _uiState.value = AuthUiState.Error("Sign in failed. Please try again or contact support if the problem continues.")
+                        _uiState.value = AuthUiState.Error(signInFailureReason(result.cause))
                     }
                 }
             }
@@ -109,7 +110,7 @@ class FirebaseAuthViewModel
 
                     is AuthResult.Unknown -> {
                         Timber.e(signIn.cause, "Email/password sign-in failed")
-                        _uiState.value = AuthUiState.Error("Sign in failed. Please try again or contact support if the problem continues.")
+                        _uiState.value = AuthUiState.Error(signInFailureReason(signIn.cause))
                     }
                 }
             }
@@ -123,3 +124,21 @@ class FirebaseAuthViewModel
             viewModelScope.launch { gateway.signOut() }
         }
     }
+
+private const val GENERIC_SIGN_IN_FAILURE =
+    "Sign in failed. Please try again or contact support if the problem continues."
+
+/**
+ * The error copy for an unexpected sign-in failure. Release builds show the generic
+ * copy only; debug builds append the cause's type and message, so a configuration
+ * gap (such as a missing Web OAuth client ID) reads on screen instead of only in logcat.
+ */
+internal fun signInFailureReason(
+    cause: Throwable?,
+    isDebug: Boolean = BuildConfig.DEBUG,
+): String {
+    if (!isDebug || cause == null) return GENERIC_SIGN_IN_FAILURE
+    val type = cause::class.simpleName ?: cause::class.java.name
+    val detail = cause.message?.takeIf { it.isNotBlank() }?.let { "$type: $it" } ?: type
+    return "$GENERIC_SIGN_IN_FAILURE ($detail)"
+}
