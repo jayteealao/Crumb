@@ -2,7 +2,8 @@ package com.github.jayteealao.crumbs.designsystem.layouts
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -74,8 +75,9 @@ fun OverlayShell(
     ) {
         AnimatedVisibility(
             visible = visible,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            // Same curve and duration as the card below, so scrim and card move together.
+            enter = fadeIn(animationSpec = tween(OVERLAY_ENTER_MS, easing = FastOutSlowInEasing)),
+            exit = fadeOut(animationSpec = tween(OVERLAY_EXIT_MS, easing = FastOutLinearInEasing)),
             modifier = Modifier.matchParentSize(),
         ) {
             // 45° hatched scrim — flat 32% black + 8dp-spaced diagonal lines drawn
@@ -118,16 +120,17 @@ fun OverlayShell(
 
         AnimatedVisibility(
             visible = visible,
+            // Enter decelerates into place; exit is shorter and accelerates away.
             enter =
                 scaleIn(
                     initialScale = 0.95f,
-                    animationSpec = tween(durationMillis = 150, easing = LinearEasing),
-                ) + fadeIn(animationSpec = tween(durationMillis = 150)),
+                    animationSpec = tween(OVERLAY_ENTER_MS, easing = FastOutSlowInEasing),
+                ) + fadeIn(animationSpec = tween(OVERLAY_ENTER_MS, easing = FastOutSlowInEasing)),
             exit =
                 scaleOut(
                     targetScale = 0.95f,
-                    animationSpec = tween(durationMillis = 150, easing = LinearEasing),
-                ) + fadeOut(animationSpec = tween(durationMillis = 150)),
+                    animationSpec = tween(OVERLAY_EXIT_MS, easing = FastOutLinearInEasing),
+                ) + fadeOut(animationSpec = tween(OVERLAY_EXIT_MS, easing = FastOutLinearInEasing)),
             modifier = Modifier.align(Alignment.Center),
         ) {
             Surface(
@@ -196,3 +199,6 @@ private fun PreviewOverlayShellDark() {
         }
     }
 }
+
+private const val OVERLAY_ENTER_MS = 150
+private const val OVERLAY_EXIT_MS = 100
