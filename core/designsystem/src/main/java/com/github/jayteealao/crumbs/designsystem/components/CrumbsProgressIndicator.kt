@@ -10,6 +10,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -66,17 +67,25 @@ fun CrumbsProgressIndicator(
             ProgressSize.Large -> stroke.emphasis
         }
 
-    val animatedFraction by rememberInfiniteTransition(label = "progress").animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec =
-            infiniteRepeatable(
-                animation = tween(1200, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-        label = "progress-fraction",
-    )
-    val fraction = progressFraction ?: animatedFraction
+    // The animation runs only for an indeterminate, unpinned indicator, and its
+    // value is read inside the draw lambdas below: each frame redraws the canvas
+    // without recomposing this composable.
+    val animatedFraction: State<Float>? =
+        if (progress == null && progressFraction == null) {
+            rememberInfiniteTransition(label = "progress").animateFloat(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec =
+                    infiniteRepeatable(
+                        animation = tween(1200, easing = LinearEasing),
+                        repeatMode = RepeatMode.Restart,
+                    ),
+                label = "progress-fraction",
+            )
+        } else {
+            null
+        }
+    val fraction: () -> Float = { progressFraction ?: animatedFraction?.value ?: 0f }
 
     when (style) {
         ProgressStyle.Circular -> {
@@ -93,7 +102,7 @@ fun CrumbsProgressIndicator(
                     style = outline,
                 )
                 val sweep = (progress?.coerceIn(0f, 1f) ?: INDETERMINATE_ARC_SWEEP_FRACTION) * 360f
-                val startAngle = if (progress != null) -90f else (fraction * 360f - 90f)
+                val startAngle = if (progress != null) -90f else (fraction() * 360f - 90f)
                 drawArc(
                     color = indicatorColor,
                     startAngle = startAngle,
@@ -125,7 +134,7 @@ fun CrumbsProgressIndicator(
                 } else {
                     val barWidth = totalWidth * 0.3f
                     val travel = totalWidth + barWidth
-                    val x = fraction * travel - barWidth
+                    val x = fraction() * travel - barWidth
                     drawRect(
                         color = indicatorColor,
                         topLeft = Offset(x.coerceAtLeast(0f), 0f),
