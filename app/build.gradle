@@ -150,6 +150,23 @@ def checkWebOauthClientId = tasks.register("checkWebOauthClientId") {
 tasks.named { it in ["packageDebug", "packageDebugBundle"] }.configureEach {
     dependsOn(checkWebOauthClientId)
 }
+// A release without the client ID ships with Google sign-in broken, so a release
+// package fails the build on CI and locally alike.
+def checkWebOauthClientIdRelease = tasks.register("checkWebOauthClientIdRelease") {
+    group = "verification"
+    description = "Fails a release build whose Web OAuth client ID for Google sign-in is not configured."
+    def missing = webOauthClientId.isEmpty()
+    doLast {
+        if (missing) {
+            throw new GradleException("A release build needs the Web OAuth client ID for Google " +
+                "sign-in: set FIREBASE_WEB_OAUTH_CLIENT_ID (CI: the repository secret of that name) " +
+                "or firebase.webOauthClientId in local.properties.")
+        }
+    }
+}
+tasks.named { it in ["packageRelease", "packageReleaseBundle"] }.configureEach {
+    dependsOn(checkWebOauthClientIdRelease)
+}
 
 // Force kotlinx-serialization-core to 1.8.1 on every classpath. Room 2.8.4's
 // room-testing SchemaBundle deserializer invokes KSerializer.typeParametersSerializers(),

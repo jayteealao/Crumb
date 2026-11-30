@@ -87,6 +87,9 @@ jobs:
           ./gradlew --no-daemon --console=plain clean lintKotlin testDebugUnitTest verifyRoborazziDebug
 
       - name: Build APKs (Debug + Release with gate)
+        env:
+          # Google sign-in needs it; a release build fails without it.
+          FIREBASE_WEB_OAUTH_CLIENT_ID: ${{ secrets.FIREBASE_WEB_OAUTH_CLIENT_ID }}
         run: |
           ./gradlew --no-daemon assembleDebug assembleRelease verifyReleaseDebugInjectorAbsent
 

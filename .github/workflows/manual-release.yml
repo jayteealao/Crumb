@@ -71,6 +71,9 @@ jobs:
           } >> $GITHUB_ENV
 
       - name: Build APK (Debug)
+        env:
+          # Without it the published build cannot sign in with Google.
+          FIREBASE_WEB_OAUTH_CLIENT_ID: ${{ secrets.FIREBASE_WEB_OAUTH_CLIENT_ID }}
         run: |
           ./gradlew --no-daemon clean assembleDebug
 
