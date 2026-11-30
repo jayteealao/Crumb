@@ -56,6 +56,16 @@ export type PollFailureReason =
   | "x_user_lookup_failed"
   | "in_progress"
   | "debounced"
+  // X answered 402: the X developer account has no API credits left.
+  | "x_payment_required"
+  // X answered 401/403 to a bookmark or user request with a fresh access token.
+  | "x_unauthorized"
+  // X answered 5xx, or the network failed, on every retry.
+  | "x_unavailable"
+  // X answered another non-success status.
+  | "x_request_failed"
+  // The token refresh failed for a reason other than a revoked grant.
+  | "refresh_failed"
   // An unexpected error (a failed write, an unreadable X response) ended the poll.
   | "poll_failed";
 
@@ -144,11 +154,34 @@ function isAtOrBelowBoundary(id: string, boundary: string): boolean {
 
 // `onBeforeWait` runs before every backoff sleep so the caller can keep its poll lease
 // alive across a wait that may exceed the lease TTL (a 429 reset can be ~60 s).
+// The failure reason for a bookmark or user request that did not succeed: the
+// status of the last answer, or undefined when the network failed every time.
+// Only a 429 is a rate limit; a 402 (no API credits) or an outage must not show
+// to the user as one.
+export function failureForStatus(
+  status: number | undefined,
+): Exclude<PollFailureReason, "debounced"> {
+  if (status === undefined) return "x_unavailable";
+  if (status === 429) return "rate_limited";
+  if (status === 402) return "x_payment_required";
+  if (status === 401 || status === 403) return "x_unauthorized";
+  if (status >= 500) return "x_unavailable";
+  return "x_request_failed";
+}
+
+interface BackoffOutcome {
+  /** The successful (or non-retryable) response; null when every retry failed. */
+  resp: Response | null;
+  /** The status of the last answer, undefined when the network failed. */
+  lastStatus?: number;
+}
+
 async function fetchWithBackoff(
   url: string,
   accessToken: string,
   onBeforeWait: () => Promise<void> = async () => {},
-): Promise<Response | null> {
+): Promise<BackoffOutcome> {
+  let lastStatus: number | undefined;
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     let resp: Response;
     try {
@@ -166,7 +199,7 @@ async function fetchWithBackoff(
           attempt,
           code: (networkErr as Error).message,
         });
-        return null;
+        return { resp: null, lastStatus };
       }
       const waitMs = Math.min(BACKOFF_BASE_MS * Math.pow(2, attempt), MAX_BACKOFF_WAIT_MS);
       logger.warn("daily_poll_network_error_retry", {
@@ -179,8 +212,9 @@ async function fetchWithBackoff(
       await new Promise((r) => setTimeout(r, waitMs));
       continue;
     }
-    if (resp.status !== 429 && resp.status < 500) return resp;
-    if (attempt === MAX_RETRIES) return null;
+    lastStatus = resp.status;
+    if (resp.status !== 429 && resp.status < 500) return { resp, lastStatus };
+    if (attempt === MAX_RETRIES) return { resp: null, lastStatus };
     const resetHeader = resp.headers.get("x-rate-limit-reset");
     let waitMs: number;
     if (resetHeader) {
@@ -198,7 +232,7 @@ async function fetchWithBackoff(
     await onBeforeWait();
     await new Promise((r) => setTimeout(r, capped));
   }
-  return null;
+  return { resp: null, lastStatus };
 }
 
 interface StoredScan {
@@ -348,9 +382,9 @@ export async function runPoll(uid: string, opts: PollOptions = {}): Promise<Poll
         logger.warn("daily_poll_refresh_revoked", { uid });
         return { ok: false, reason: "refresh_revoked" };
       }
-      pollFailed = "rate_limited";
+      pollFailed = "refresh_failed";
       logger.warn("daily_poll_refresh_failed", { uid, code: (err as Error).message });
-      return { ok: false, reason: "rate_limited" };
+      return { ok: false, reason: "refresh_failed" };
     }
 
     // Sub-step 4c: X user-id lookup with cache.
@@ -358,11 +392,16 @@ export async function runPoll(uid: string, opts: PollOptions = {}): Promise<Poll
     const currentStatus = (statusSnap.data() ?? {}) as SyncStatusData;
     let xUserId = currentStatus.xUserId;
     if (!xUserId) {
-      const meResp = await fetchWithBackoff(USERS_ME_URL, accessToken);
+      const { resp: meResp, lastStatus: meStatus } = await fetchWithBackoff(USERS_ME_URL, accessToken);
       if (!meResp || !meResp.ok) {
-        pollFailed = "x_user_lookup_failed";
-        logger.warn("daily_poll_users_me_failed", { uid, status: meResp?.status });
-        return { ok: false, reason: "x_user_lookup_failed" };
+        // A rate limit, a 402 or an outage is reported as itself; any other
+        // failed lookup keeps the lookup-specific code.
+        const status = meResp?.status ?? meStatus;
+        const reason = failureForStatus(status);
+        const lookupReason = reason === "x_request_failed" ? "x_user_lookup_failed" : reason;
+        pollFailed = lookupReason;
+        logger.warn("daily_poll_users_me_failed", { uid, status, reason: lookupReason });
+        return { ok: false, reason: lookupReason };
       }
       const me = (await meResp.json()) as { data?: { id?: string } };
       if (!me.data?.id) {
@@ -438,16 +477,13 @@ export async function runPoll(uid: string, opts: PollOptions = {}): Promise<Poll
     do {
       await renewLease();
       const url = buildBookmarksUrl(xUserId, nextToken);
-      const resp = await fetchWithBackoff(url, accessToken, renewLease);
-      if (!resp) {
-        pollFailed = "rate_limited";
-        logger.warn("daily_poll_bookmarks_rate_limited", { uid });
-        return { ok: false, reason: "rate_limited" };
-      }
-      if (!resp.ok) {
-        pollFailed = "rate_limited";
-        logger.warn("daily_poll_bookmarks_failed", { uid, status: resp.status });
-        return { ok: false, reason: "rate_limited" };
+      const { resp, lastStatus } = await fetchWithBackoff(url, accessToken, renewLease);
+      if (!resp || !resp.ok) {
+        const status = resp?.status ?? lastStatus;
+        const reason = failureForStatus(status);
+        pollFailed = reason;
+        logger.warn("daily_poll_bookmarks_failed", { uid, status, reason });
+        return { ok: false, reason };
       }
       const json = (await resp.json()) as BookmarksPage;
       const page = json.data ?? [];

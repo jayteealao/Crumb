@@ -580,6 +580,41 @@ describe("runPoll (daily-poll)", () => {
     expect(ctx.store.get("users/uid1/tweets/50")?.referenced).toBeUndefined();
   });
 
+  it.each([
+    [402, "x_payment_required"],
+    [403, "x_unauthorized"],
+    [400, "x_request_failed"],
+  ])("(s) a bookmarks answer of %i records %s, not rate_limited", async (status, reason) => {
+    const ctx = setupFake();
+    setLinkedSyncStatus(ctx, "uid1");
+    jest
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(tokenResponse())
+      .mockResolvedValueOnce(new Response("{}", { status }));
+
+    const result = await runPoll("uid1", { reason: "scheduled" });
+
+    expect(result).toEqual({ ok: false, reason });
+    const finalSets = ctx.journal.filter(
+      (e): e is Extract<JournalEntry, { op: "set" }> =>
+        e.op === "set" && e.path === "users/uid1/sync_status/state",
+    );
+    expect(finalSets[finalSets.length - 1].data.lastError).toBe(reason);
+  });
+
+  it("(s2) a 5xx on every retry records x_unavailable", async () => {
+    const ctx = setupFake();
+    setLinkedSyncStatus(ctx, "uid1");
+    jest
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(tokenResponse())
+      .mockImplementation(async () => new Response("down", { status: 503 }));
+
+    const result = await runPoll("uid1", { reason: "scheduled" });
+
+    expect(result).toEqual({ ok: false, reason: "x_unavailable" });
+  }, 30000);
+
   it("(m) finally-block visibility: daily_poll_finally_failed is logged synchronously when sync_status set throws", async () => {
     // Inject a throw on the SUCCESS-path sync_status write (predicate matches
     // only the patch with lastPolledAt, leaving the lease-tx write intact).
