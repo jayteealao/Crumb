@@ -17,8 +17,11 @@
 //   169.254.169.254 (GCP metadata) and localhost. Defence-in-depth on top of
 //   IframelyAdapter's assertSafeHop gate and our isSafePublicUrl re-validation
 //   of the returned image URL.
+//
+// ES module syntax: the pinned iframely package.json declares "type": "module",
+// so a CommonJS `module.exports` here fails at startup.
 
-module.exports = {
+export default {
   GROUP_LINKS: true,
   SKIP_IFRAMELY_RENDERS: true,
   CACHE_ENGINE: 'node-cache',
