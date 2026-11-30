@@ -55,7 +55,9 @@ export type PollFailureReason =
   | "missing_x_user_id"
   | "x_user_lookup_failed"
   | "in_progress"
-  | "debounced";
+  | "debounced"
+  // An unexpected error (a failed write, an unreadable X response) ended the poll.
+  | "poll_failed";
 
 export type PollResult =
   | { ok: true; itemsAdded: number; itemsFlaggedPendingDelete: number }
@@ -305,6 +307,9 @@ export async function runPoll(uid: string, opts: PollOptions = {}): Promise<Poll
   let flaggedCount = 0;
   let resolvedXUserId: string | undefined;
   let pollFailed: PollFailureReason | null = null;
+  // Set only on the success return. A poll that throws mid-run must not be
+  // recorded as a clean sync (which would also arm the trigger debounce).
+  let succeeded = false;
   let newLatestTweetId: string | undefined;
 
   try {
@@ -749,6 +754,7 @@ export async function runPoll(uid: string, opts: PollOptions = {}): Promise<Poll
       }
     }
 
+    succeeded = true;
     return {
       ok: true,
       itemsAdded: collectedCount,
@@ -763,6 +769,7 @@ export async function runPoll(uid: string, opts: PollOptions = {}): Promise<Poll
     // (for normal cases) AND a synchronous console.error JSON envelope (for
     // when the logger's async flush is too slow). stderr is captured
     // immediately by Cloud Logging.
+    if (!succeeded && !pollFailed) pollFailed = "poll_failed";
     const finallyWork = async (): Promise<void> => {
       if (pollFailed) {
         await releaseLeaseWithError(database, uid, pollFailed, {

@@ -496,6 +496,26 @@ describe("runPoll (daily-poll)", () => {
     if (result.ok) expect(result.itemsFlaggedPendingDelete).toBe(0);
   });
 
+  it("(o) a poll that throws mid-run records poll_failed, not a clean sync", async () => {
+    const ctx = setupFake();
+    setLinkedSyncStatus(ctx, "uid1");
+    jest
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(tokenResponse())
+      .mockResolvedValueOnce(new Response("not json", { status: 200 }));
+
+    await expect(runPoll("uid1", { reason: "scheduled" })).rejects.toThrow();
+
+    const finalSets = ctx.journal.filter(
+      (e): e is Extract<JournalEntry, { op: "set" }> =>
+        e.op === "set" && e.path === "users/uid1/sync_status/state",
+    );
+    const lastSet = finalSets[finalSets.length - 1];
+    expect(lastSet.data.lastError).toBe("poll_failed");
+    expect(lastSet.data.lastPolledAt).toBeUndefined();
+    expect(lastSet.data.poll_lease).toBeNull();
+  });
+
   it("(m) finally-block visibility: daily_poll_finally_failed is logged synchronously when sync_status set throws", async () => {
     // Inject a throw on the SUCCESS-path sync_status write (predicate matches
     // only the patch with lastPolledAt, leaving the lease-tx write intact).
