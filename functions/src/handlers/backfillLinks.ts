@@ -96,6 +96,7 @@ export const backfillTweetLinks = onCall(
             try {
               const outcome = await runEnrichLinks(database, uid, doc.id, entities, ogFetch, {
                 force,
+                onlyChips,
                 log: logger,
               });
               if (outcome === "written") enriched++;

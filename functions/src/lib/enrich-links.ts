@@ -23,7 +23,7 @@ import type { OpenGraphResult } from "./og";
  * structurally assignable.
  */
 interface EnrichDocRef {
-  get(): Promise<{ exists: boolean }>;
+  get(): Promise<{ exists: boolean; data?: () => Record<string, unknown> | undefined }>;
   set(data: Record<string, unknown>, opts: { merge?: boolean }): Promise<unknown>;
 }
 export interface EnrichDb {
@@ -64,7 +64,11 @@ export async function runEnrichLinks(
   tweetId: string,
   entities: unknown,
   ogFetch: (url: string) => Promise<OpenGraphResult>,
-  { force = false, log = noopLogger }: { force?: boolean; log?: EnrichLogger } = {},
+  {
+    force = false,
+    onlyChips = false,
+    log = noopLogger,
+  }: { force?: boolean; onlyChips?: boolean; log?: EnrichLogger } = {},
 ): Promise<EnrichOutcome> {
   assertValidUid(uid);
   const picked = pickExternalUrl(entities);
@@ -77,9 +81,13 @@ export async function runEnrichLinks(
   // Idempotency: key collision means a prior trigger/backfill already enriched
   // this link. Do not re-fetch (would waste an OG call) or overwrite (a later
   // failed fetch must not clobber an earlier success) — unless force is true.
-  if (!force) {
+  if (!force || onlyChips) {
     const existing = await ref.get();
-    if (existing.exists) return "skipped";
+    if (!force && existing.exists) return "skipped";
+    // onlyChips: a link that already has a title is a good preview; re-enrich
+    // only the bare chips, so a forced sweep does not spend the vendor cap on it.
+    const title = existing.data?.()?.title;
+    if (onlyChips && typeof title === "string" && title.length > 0) return "skipped";
   }
 
   const og = await ogFetch(picked.expanded_url).catch(

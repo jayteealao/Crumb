@@ -196,6 +196,23 @@ describe("runEnrichLinks", () => {
     expect(ctx.store.get(URL_DOC)!.imageUrl).toBe("https://cdn.example.com/og.jpg");
   });
 
+  it("force + onlyChips skips a link that already has a title and re-enriches a bare chip", async () => {
+    const entities = entitiesWith([
+      { expanded_url: "https://example.com/article", url: "https://t.co/b", start: 10, end: 33 },
+    ]);
+    ctx.seed(URL_DOC, { tweetId: "TW1", title: "Kept", imageUrl: null });
+    expect(
+      await runEnrichLinks(ctx.db, "uid1", "TW1", entities, okFetch, { force: true, onlyChips: true }),
+    ).toBe("skipped");
+    expect(ctx.store.get(URL_DOC)!.title).toBe("Kept");
+
+    ctx.seed(URL_DOC, { tweetId: "TW1", title: null, imageUrl: null });
+    expect(
+      await runEnrichLinks(ctx.db, "uid1", "TW1", entities, okFetch, { force: true, onlyChips: true }),
+    ).toBe("written");
+    expect(ctx.store.get(URL_DOC)!.title).toBe("Brutalist Web Design");
+  });
+
   it("emits a structured outcome log with the correct outcome tag", async () => {
     const spy = makeSpyLogger();
     await runEnrichLinks(
