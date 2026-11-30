@@ -77,31 +77,6 @@ jobs:
         with:
           packages: platform-tools platforms;android-36 build-tools;36.0.0
 
-      - name: check for signing secrets
-        id: has_signing
-        env:
-          B64: ${{ secrets.SIGNING_STORE_FILE_B64 }}
-        run: |
-          if [ -n "$B64" ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; fi
-
-      # --- Optional: Decode keystore & expose signing to Gradle ---
-      - name: Decode keystore (optional)
-        if: ${{ steps.has_signing.outputs.present == 'true' }}
-        env:
-          SIGNING_STORE_FILE_B64: ${{ secrets.SIGNING_STORE_FILE_B64 }}
-        run: |
-          echo "$SIGNING_STORE_FILE_B64" | base64 -d > keystore.jks
-
-      - name: Write signing properties (optional)
-        if: ${{ steps.has_signing.outputs.present == 'true' }}
-        run: |
-          {
-            echo "SIGNING_STORE_FILE=$(pwd)/keystore.jks"
-            echo "SIGNING_STORE_PASSWORD=${{ secrets.SIGNING_STORE_PASSWORD }}"
-            echo "SIGNING_KEY_ALIAS=${{ secrets.SIGNING_KEY_ALIAS }}"
-            echo "SIGNING_KEY_PASSWORD=${{ secrets.SIGNING_KEY_PASSWORD }}"
-          } >> $GITHUB_ENV
-
       - name: Verify cutover deletions
         run: ./gradlew --no-daemon :app:verifyCutoverDeletions
 

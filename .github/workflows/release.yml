@@ -77,9 +77,9 @@ jobs:
         run: ./gradlew --no-daemon :app:verifyCutoverDeletions
 
       # --- Build both variants. Release goes through the debug-injector
-      # absence gate; debug ships alongside for sideloaders who want the
-      # in-app debug surface. Same signing key applies to both when the
-      # keystore secrets are present.
+      # absence gate and is the only APK published; debug is built (to prove it
+      # compiles) but never published, since it is debuggable and carries the
+      # in-app debug surface.
       # Tests and goldens run first so a failure stops the job before any
       # asset is built or uploaded.
       - name: Test and verify goldens
@@ -174,7 +174,6 @@ jobs:
           body_path: ${{ steps.body.outputs.file }}
           generate_release_notes: ${{ !hashFiles(format('CHANGELOG-{0}.md', steps.find_outputs.outputs.tag)) }}
           files: |
-            ${{ steps.find_outputs.outputs.debug_apk }}
             ${{ steps.find_outputs.outputs.release_apk }}
             ${{ steps.find_outputs.outputs.aab }}
             ${{ steps.find_outputs.outputs.mapping }}
