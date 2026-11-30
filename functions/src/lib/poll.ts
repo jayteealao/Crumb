@@ -24,7 +24,12 @@ import { db } from "./admin";
 import { buildBookmarksUrl, USERS_ME_URL } from "./twitter-api";
 import { normalizeCreatedAt } from "./tweet-utils";
 import { assertValidUid } from "./uid";
-import { refreshXToken, NoRefreshTokenError, RefreshRevokedError } from "./oauthRefresh";
+import {
+  refreshXToken,
+  NoRefreshTokenError,
+  RefreshRevokedError,
+  RotatedTokenNotSavedError,
+} from "./oauthRefresh";
 import {
   ownedMediaFor,
   buildPageMediaMap,
@@ -66,6 +71,8 @@ export type PollFailureReason =
   | "x_request_failed"
   // The token refresh failed for a reason other than a revoked grant.
   | "refresh_failed"
+  // X rotated the refresh token but the new one could not be stored.
+  | "token_not_saved"
   // An unexpected error (a failed write, an unreadable X response) ended the poll.
   | "poll_failed";
 
@@ -396,6 +403,10 @@ export async function runPoll(uid: string, opts: PollOptions = {}): Promise<Poll
         pollFailed = "refresh_revoked";
         logger.warn("daily_poll_refresh_revoked", { uid });
         return { ok: false, reason: "refresh_revoked" };
+      }
+      if (err instanceof RotatedTokenNotSavedError) {
+        pollFailed = "token_not_saved";
+        return { ok: false, reason: "token_not_saved" };
       }
       pollFailed = "refresh_failed";
       logger.warn("daily_poll_refresh_failed", { uid, code: (err as Error).message });

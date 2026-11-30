@@ -615,6 +615,31 @@ describe("runPoll (daily-poll)", () => {
     expect(result).toEqual({ ok: false, reason: "x_unavailable" });
   }, 30000);
 
+  it("(t) a rotated token is retried into storage, and a lasting failure is token_not_saved", async () => {
+    setupFake().seed("users/uid1/sync_status/state", { linked: true, xUserId: "x-123" });
+    mockedSetRefreshToken
+      .mockRejectedValueOnce(new Error("secret manager 503"))
+      .mockResolvedValueOnce(undefined);
+    jest
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(tokenResponse("rt-NEW"))
+      .mockResolvedValueOnce(jsonResponse({ data: [], meta: {} }));
+
+    const ok = await runPoll("uid1", { reason: "scheduled" });
+    expect(ok.ok).toBe(true);
+    expect(mockedSetRefreshToken).toHaveBeenCalledTimes(2);
+
+    const ctx = setupFake();
+    ctx.seed("users/uid1/sync_status/state", { linked: true, xUserId: "x-123" });
+    mockedSetRefreshToken.mockReset();
+    mockedSetRefreshToken.mockRejectedValue(new Error("secret manager 503"));
+    jest.spyOn(globalThis, "fetch").mockResolvedValueOnce(tokenResponse("rt-NEWER"));
+
+    const failed = await runPoll("uid1", { reason: "scheduled" });
+    expect(failed).toEqual({ ok: false, reason: "token_not_saved" });
+    expect(mockedSetRefreshToken).toHaveBeenCalledTimes(3);
+  }, 30000);
+
   it("(m) finally-block visibility: daily_poll_finally_failed is logged synchronously when sync_status set throws", async () => {
     // Inject a throw on the SUCCESS-path sync_status write (predicate matches
     // only the patch with lastPolledAt, leaving the lease-tx write intact).

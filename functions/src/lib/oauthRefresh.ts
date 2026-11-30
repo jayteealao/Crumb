@@ -40,6 +40,42 @@ export class RefreshFailedError extends Error {
   }
 }
 
+/**
+ * X rotated the refresh token (consuming the old one) but every attempt to
+ * store the new one failed. The stored token is now dead; this is not a
+ * transient X failure and must not be reported as one.
+ */
+export class RotatedTokenNotSavedError extends Error {
+  constructor(cause: string) {
+    super(`rotated_token_not_saved: ${cause}`);
+    this.name = "RotatedTokenNotSavedError";
+  }
+}
+
+const SAVE_ATTEMPTS = 3;
+const SAVE_BACKOFF_MS = 500;
+
+// X refresh tokens are single-use: once X answers with a rotated token the old
+// one is gone, so a transient Secret Manager failure here would unlink the
+// account on the next poll. Retry with backoff before giving up loudly.
+async function persistRotatedToken(uid: string, refreshToken: string): Promise<void> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= SAVE_ATTEMPTS; attempt++) {
+    try {
+      await setRefreshToken(uid, refreshToken);
+      logger.info("x_rt_rotated", { uid, attempt });
+      return;
+    } catch (e) {
+      lastError = e;
+      if (attempt < SAVE_ATTEMPTS) {
+        await new Promise((r) => setTimeout(r, SAVE_BACKOFF_MS * attempt));
+      }
+    }
+  }
+  logger.error("x_rt_rotation_not_saved", { uid, error: (lastError as Error)?.message });
+  throw new RotatedTokenNotSavedError((lastError as Error)?.message ?? "unknown");
+}
+
 export class NoRefreshTokenError extends Error {
   constructor() {
     super("no_refresh_token");
@@ -96,8 +132,7 @@ export async function refreshXToken(uid: string): Promise<OAuthRefreshResult> {
   };
 
   if (tokens.refresh_token && tokens.refresh_token !== storedRt) {
-    await setRefreshToken(uid, tokens.refresh_token);
-    logger.info("x_rt_rotated", { uid });
+    await persistRotatedToken(uid, tokens.refresh_token);
   }
 
   return { accessToken: tokens.access_token };
@@ -142,8 +177,7 @@ export async function refreshXTokenWithSignal(
   };
 
   if (tokens.refresh_token && tokens.refresh_token !== storedRt) {
-    await setRefreshToken(uid, tokens.refresh_token);
-    logger.info("x_rt_rotated", { uid });
+    await persistRotatedToken(uid, tokens.refresh_token);
   }
 
   return { accessToken: tokens.access_token };
