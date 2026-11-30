@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Version 2.0 (versionCode 3).
+
+### Breaking
+- X bookmark sync moved to the server: Cloud Functions poll X twice a day and on
+  pull-to-refresh, and the app reads the bookmarks from Firestore. The app now
+  needs a Google sign-in, and an X account linked on an older version must be
+  reconnected (or its stored token is migrated once on first launch).
+- The local database is upgraded from schema 5 to 20 by one-way migrations;
+  downgrading to 1.x is not supported (uninstall to go back). The upgrade
+  rebuilds the media tables, so tweet images re-download from the server on the
+  first launch after upgrading and cards show text only until that finishes.
+- New permissions: `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC` (the
+  bookmark sync runs as a foreground worker with a progress notification) and
+  `POST_NOTIFICATIONS`.
+
 ### Added
 - Twitter bookmark cards now render tweet images, including a 2×2 grid for
   multi-image tweets, with a full-screen zoomable image viewer on tap
