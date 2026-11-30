@@ -93,6 +93,8 @@ export const migrateXToken = onCall(async (request) => {
     {
       linked: true,
       lastError: null,
+      // Re-resolve the X user on the next poll: this link may be another account.
+      xUserId: FieldValue.delete(),
       updatedAt: FieldValue.serverTimestamp(),
     },
     { merge: true },

@@ -18,7 +18,7 @@ jest.mock("../src/lib/secrets", () => ({
 }));
 
 jest.mock("firebase-admin/firestore", () => ({
-  FieldValue: { serverTimestamp: jest.fn(() => "<server-ts>") },
+  FieldValue: { serverTimestamp: jest.fn(() => "<server-ts>"), delete: jest.fn(() => "<delete>") },
 }));
 
 import { db as mockedDbFn } from "../src/lib/admin";

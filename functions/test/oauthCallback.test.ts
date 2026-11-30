@@ -30,7 +30,7 @@ jest.mock("../src/lib/admin", () => ({
 }));
 
 jest.mock("firebase-admin/firestore", () => ({
-  FieldValue: { serverTimestamp: jest.fn(() => "<server-ts>") },
+  FieldValue: { serverTimestamp: jest.fn(() => "<server-ts>"), delete: jest.fn(() => "<delete>") },
 }));
 
 import { verifyOAuthState } from "../src/lib/state";

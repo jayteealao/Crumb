@@ -640,6 +640,28 @@ describe("runPoll (daily-poll)", () => {
     expect(mockedSetRefreshToken).toHaveBeenCalledTimes(3);
   }, 30000);
 
+  it("(u) a boundary set by another X account does not stop the poll of a newly linked one", async () => {
+    const ctx = setupFake();
+    // Disconnect/relink cleared xUserId; the old account's boundary remains.
+    ctx.seed("users/uid1/sync_status/state", {
+      linked: true,
+      latest_tweet_id: "500",
+      latest_tweet_x_user_id: "x-old",
+    });
+    ctx.seed("users/uid1/tweets/400", { id: "400" });
+    jest
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(tokenResponse())
+      .mockResolvedValueOnce(jsonResponse({ data: { id: "x-new" } }))
+      .mockResolvedValueOnce(jsonResponse({ data: [{ id: "300" }], meta: {} }));
+
+    const result = await runPoll("uid1", { reason: "scheduled" });
+
+    expect(result.ok).toBe(true);
+    expect(ctx.store.has("users/uid1/tweets/300")).toBe(true);
+    expect(ctx.store.get("users/uid1/sync_status/state")?.latest_tweet_x_user_id).toBe("x-new");
+  });
+
   it("(m) finally-block visibility: daily_poll_finally_failed is logged synchronously when sync_status set throws", async () => {
     // Inject a throw on the SUCCESS-path sync_status write (predicate matches
     // only the patch with lastPolledAt, leaving the lease-tx write intact).

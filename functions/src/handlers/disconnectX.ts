@@ -51,6 +51,10 @@ export const disconnectX = onCall(async (request) => {
   await db().doc(`users/${uid}/sync_status/state`).set(
     {
       linked: false,
+      // The next link may be a different X account: drop the cached X user id
+      // (re-resolved from /users/me on the next poll) and any held lease.
+      xUserId: FieldValue.delete(),
+      poll_lease: null,
       updatedAt: FieldValue.serverTimestamp(),
     },
     { merge: true },

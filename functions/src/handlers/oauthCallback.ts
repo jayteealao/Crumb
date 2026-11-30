@@ -174,6 +174,8 @@ export const oauthCallback = onRequest(async (req, res) => {
         linked: true,
         lastPolledAt: null,
         lastError: null,
+        // Re-resolve the X user on the next poll: this link may be another account.
+        xUserId: FieldValue.delete(),
         updatedAt: FieldValue.serverTimestamp(),
       },
       { merge: true },

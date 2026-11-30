@@ -134,6 +134,9 @@ interface SyncStatusData {
   // path. Used as the stop-on-overlap boundary; replaces the broken
   // `orderBy("id", "desc").limit(1)` which compared snowflakes lexicographically.
   latest_tweet_id?: string;
+  // The X user whose bookmarks set latest_tweet_id. A link to another X account
+  // resolves a different id, and the old boundary must not stop its polls.
+  latest_tweet_x_user_id?: string;
   poll_lease?: LeaseState | null;
   [key: string]: unknown;
 }
@@ -448,7 +451,9 @@ export async function runPoll(uid: string, opts: PollOptions = {}): Promise<Poll
     // strings lexicographically (2017-era 18-char ids sorted AFTER 2024+
     // 19-char ids because `'9' > '2'` at position 0), which caused
     // stop-on-overlap to mis-fire and the function to silently drop work.
-    const latestIdInDb: string | undefined = currentStatus.latest_tweet_id;
+    const boundaryOwner = currentStatus.latest_tweet_x_user_id;
+    const latestIdInDb: string | undefined =
+      boundaryOwner && boundaryOwner !== xUserId ? undefined : currentStatus.latest_tweet_id;
 
     // A reconcile pass reads the stored corpus first so it can tell whether the
     // whole list fits under the X window; only then is a full walk worth its reads.
@@ -907,7 +912,10 @@ export async function runPoll(uid: string, opts: PollOptions = {}): Promise<Poll
           poll_lease: null,
           updatedAt: FieldValue.serverTimestamp(),
         };
-        if (resolvedXUserId) finalPatch.xUserId = resolvedXUserId;
+        if (resolvedXUserId) {
+          finalPatch.xUserId = resolvedXUserId;
+          finalPatch.latest_tweet_x_user_id = resolvedXUserId;
+        }
         if (newLatestTweetId) finalPatch.latest_tweet_id = newLatestTweetId;
         await statusRef.set(finalPatch, { merge: true });
       }
