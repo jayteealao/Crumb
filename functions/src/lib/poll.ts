@@ -327,19 +327,133 @@ async function releaseLeaseWithError(
   await statusRef.set(patch, { merge: true });
 }
 
-export async function runPoll(uid: string, opts: PollOptions = {}): Promise<PollResult> {
-  assertValidUid(uid);
-  const database = db();
-  const statusRef = database.doc(`users/${uid}/sync_status/state`);
-  assertPathScoped(statusRef.path, uid);
+// Sub-step 4g: flag every stored bookmark the poll did not see as
+// pending_delete. Only called when the poll saw the whole list X holds; a
+// bookmark the user already deleted keeps its deleted state unflagged.
+async function flagRemovedBookmarks(
+  database: Firestore,
+  uid: string,
+  existingIds: Set<string>,
+  deletedSet: Set<string>,
+  seenIds: Set<string>,
+): Promise<number> {
+  const pdWrites: Array<[DocumentReference, Record<string, unknown>]> = [];
+  for (const id of existingIds) {
+    if (seenIds.has(id) || deletedSet.has(id)) continue;
+    const docRef = database.doc(`users/${uid}/tweets/${id}`);
+    assertPathScoped(docRef.path, uid);
+    pdWrites.push([
+      docRef,
+      {
+        pending_delete: true,
+        pending_delete_detected_at: Timestamp.now(),
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+    ]);
+  }
+  // Same 450-chunk commit pattern as the collection writes (500-op hard cap).
+  for (let i = 0; i < pdWrites.length; i += BATCH_SIZE) {
+    const batch: WriteBatch = database.batch();
+    for (const [ref, data] of pdWrites.slice(i, i + BATCH_SIZE)) {
+      batch.set(ref, data, { merge: true });
+    }
+    await batch.commit();
+  }
+  return pdWrites.length;
+}
 
-  // Sub-step 4a: lease + debounce transaction.
-  type ClaimResult =
-    | { kind: "debounced"; retryAfter: number }
-    | { kind: "in_progress" }
-    | { kind: "acquired"; holder: string };
+interface PollOutcome {
+  pollFailed: PollFailureReason | null;
+  collectedCount: number;
+  resolvedXUserId?: string;
+  newLatestTweetId?: string;
+}
 
-  const claim: ClaimResult = await database.runTransaction(async (tx) => {
+// Sub-step 4h: release the lease and write sync_status (always runs, from
+// runPoll's finally). A failed poll records its reason; a clean one records the
+// sync and the new bookmark boundary.
+//
+// Observability: the firebase-functions logger buffers async, so on Gen 2
+// post-response CPU throttling its log lines can be lost. Wrap the work
+// in a 5s Promise.race timeout, then emit BOTH the firebase logger line
+// (for normal cases) AND a synchronous console.error JSON envelope (for
+// when the logger's async flush is too slow). stderr is captured
+// immediately by Cloud Logging.
+async function writeFinalStatus(
+  database: Firestore,
+  uid: string,
+  statusRef: DocumentReference,
+  outcome: PollOutcome,
+): Promise<void> {
+  const { pollFailed, collectedCount, resolvedXUserId, newLatestTweetId } = outcome;
+  const finallyWork = async (): Promise<void> => {
+    if (pollFailed) {
+      await releaseLeaseWithError(database, uid, pollFailed, {
+        setUnlinked: pollFailed === "refresh_revoked",
+      });
+    } else {
+      const finalPatch: Record<string, unknown> = {
+        linked: true,
+        lastPolledAt: FieldValue.serverTimestamp(),
+        lastError: null,
+        itemsAdded: collectedCount,
+        poll_lease: null,
+        updatedAt: FieldValue.serverTimestamp(),
+      };
+      if (resolvedXUserId) {
+        finalPatch.xUserId = resolvedXUserId;
+        finalPatch.latest_tweet_x_user_id = resolvedXUserId;
+      }
+      if (newLatestTweetId) finalPatch.latest_tweet_id = newLatestTweetId;
+      await statusRef.set(finalPatch, { merge: true });
+    }
+  };
+  let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      finallyWork(),
+      new Promise<never>((_, reject) => {
+        timeoutHandle = setTimeout(
+          () => reject(new Error("finally_timeout_5s")),
+          5000,
+        );
+      }),
+    ]);
+  } catch (e) {
+    const msg = (e as Error).message;
+    const where = msg === "finally_timeout_5s" ? "timeout" : "throw";
+    logger.error("daily_poll_finally_failed", { uid, code: msg, where });
+    // Synchronous fallback bypasses the firebase-functions logger's async
+    // flush path; stderr is captured immediately by Cloud Logging.
+    // eslint-disable-next-line no-console
+    console.error(
+      JSON.stringify({
+        severity: "ERROR",
+        message: "daily_poll_finally_failed",
+        uid,
+        code: msg,
+        where,
+      }),
+    );
+  } finally {
+    if (timeoutHandle) clearTimeout(timeoutHandle);
+  }
+}
+
+type ClaimResult =
+  | { kind: "debounced"; retryAfter: number }
+  | { kind: "in_progress" }
+  | { kind: "acquired"; holder: string };
+
+// Sub-step 4a: the lease + debounce transaction. A trigger poll inside the
+// debounce window, or any poll while another holds an unexpired lease, is
+// refused; otherwise this poll takes the lease.
+function claimPollLease(
+  database: Firestore,
+  statusRef: DocumentReference,
+  opts: PollOptions,
+): Promise<ClaimResult> {
+  return database.runTransaction(async (tx) => {
     const snap = await tx.get(statusRef);
     const data = (snap.data() ?? {}) as SyncStatusData;
     const now = Timestamp.now();
@@ -374,6 +488,16 @@ export async function runPoll(uid: string, opts: PollOptions = {}): Promise<Poll
     );
     return { kind: "acquired" as const, holder };
   });
+}
+
+export async function runPoll(uid: string, opts: PollOptions = {}): Promise<PollResult> {
+  assertValidUid(uid);
+  const database = db();
+  const statusRef = database.doc(`users/${uid}/sync_status/state`);
+  assertPathScoped(statusRef.path, uid);
+
+  // Sub-step 4a: lease + debounce transaction.
+  const claim = await claimPollLease(database, statusRef, opts);
 
   if (claim.kind === "debounced") {
     return { ok: false, reason: "debounced", retryAfter: claim.retryAfter };
@@ -824,43 +948,8 @@ export async function runPoll(uid: string, opts: PollOptions = {}): Promise<Poll
     // not stop on overlap (an incremental poll never pages past the first stored
     // tweet, so everything below it is unknown) and X returned fewer bookmarks than
     // its 800 window (a capped list drops old bookmarks that are still saved).
-    const missingNow: string[] = [];
-    const sawWholeList = !stoppedOnOverlap && seenIds.size < BOOKMARK_WINDOW_CAP;
-    if (sawWholeList) {
-      for (const id of existingIds) {
-        if (!seenIds.has(id)) missingNow.push(id);
-      }
-    }
-
-    if (missingNow.length > 0) {
-      // The `deleted` precondition comes from the single projected scan above —
-      // no second read pass over every candidate.
-      const pdWrites: Array<[DocumentReference, Record<string, unknown>]> = [];
-      for (const id of missingNow) {
-        if (deletedSet.has(id)) continue;
-        const docRef = database.doc(`users/${uid}/tweets/${id}`);
-        assertPathScoped(docRef.path, uid);
-        pdWrites.push([
-          docRef,
-          {
-            pending_delete: true,
-            pending_delete_detected_at: Timestamp.now(),
-            updatedAt: FieldValue.serverTimestamp(),
-          },
-        ]);
-      }
-
-      // Same 450-chunk commit pattern as the collection-write loop above.
-      // Hard cap is 500 ops per batch; 450 leaves headroom.
-      for (let i = 0; i < pdWrites.length; i += BATCH_SIZE) {
-        const batch: WriteBatch = database.batch();
-        const chunk = pdWrites.slice(i, i + BATCH_SIZE);
-        for (const [ref, data] of chunk) {
-          batch.set(ref, data, { merge: true });
-        }
-        await batch.commit();
-      }
-      flaggedCount = pdWrites.length;
+    if (!stoppedOnOverlap && seenIds.size < BOOKMARK_WINDOW_CAP) {
+      flaggedCount = await flagRemovedBookmarks(database, uid, existingIds, deletedSet, seenIds);
     }
 
     // Compute new BigInt-max boundary for the success-path patch (used in
@@ -889,66 +978,12 @@ export async function runPoll(uid: string, opts: PollOptions = {}): Promise<Poll
       itemsFlaggedPendingDelete: flaggedCount,
     };
   } finally {
-    // Sub-step 4h: release lease + write sync_status (always runs).
-    //
-    // Observability: the firebase-functions logger buffers async, so on Gen 2
-    // post-response CPU throttling its log lines can be lost. Wrap the work
-    // in a 5s Promise.race timeout, then emit BOTH the firebase logger line
-    // (for normal cases) AND a synchronous console.error JSON envelope (for
-    // when the logger's async flush is too slow). stderr is captured
-    // immediately by Cloud Logging.
     if (!succeeded && !pollFailed) pollFailed = "poll_failed";
-    const finallyWork = async (): Promise<void> => {
-      if (pollFailed) {
-        await releaseLeaseWithError(database, uid, pollFailed, {
-          setUnlinked: pollFailed === "refresh_revoked",
-        });
-      } else {
-        const finalPatch: Record<string, unknown> = {
-          linked: true,
-          lastPolledAt: FieldValue.serverTimestamp(),
-          lastError: null,
-          itemsAdded: collectedCount,
-          poll_lease: null,
-          updatedAt: FieldValue.serverTimestamp(),
-        };
-        if (resolvedXUserId) {
-          finalPatch.xUserId = resolvedXUserId;
-          finalPatch.latest_tweet_x_user_id = resolvedXUserId;
-        }
-        if (newLatestTweetId) finalPatch.latest_tweet_id = newLatestTweetId;
-        await statusRef.set(finalPatch, { merge: true });
-      }
-    };
-    let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await Promise.race([
-        finallyWork(),
-        new Promise<never>((_, reject) => {
-          timeoutHandle = setTimeout(
-            () => reject(new Error("finally_timeout_5s")),
-            5000,
-          );
-        }),
-      ]);
-    } catch (e) {
-      const msg = (e as Error).message;
-      const where = msg === "finally_timeout_5s" ? "timeout" : "throw";
-      logger.error("daily_poll_finally_failed", { uid, code: msg, where });
-      // Synchronous fallback bypasses the firebase-functions logger's async
-      // flush path; stderr is captured immediately by Cloud Logging.
-      // eslint-disable-next-line no-console
-      console.error(
-        JSON.stringify({
-          severity: "ERROR",
-          message: "daily_poll_finally_failed",
-          uid,
-          code: msg,
-          where,
-        }),
-      );
-    } finally {
-      if (timeoutHandle) clearTimeout(timeoutHandle);
-    }
+    await writeFinalStatus(database, uid, statusRef, {
+      pollFailed,
+      collectedCount,
+      resolvedXUserId,
+      newLatestTweetId,
+    });
   }
 }
