@@ -166,7 +166,9 @@ jobs:
 
       # Create GitHub Release + upload assets
       - name: Create release & upload assets
-        if: ${{ env.ACT != 'true' && inputs.dry_run != true }}  # Skip on ACT runs and dry runs
+        # Publish only from a v* tag: on a manual dispatch GITHUB_REF_NAME is the
+        # branch, which would create a release and tag named after it.
+        if: ${{ env.ACT != 'true' && inputs.dry_run != true && startsWith(github.ref, 'refs/tags/v') }}
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
           tag_name: ${{ steps.find_outputs.outputs.tag }}
@@ -199,7 +201,7 @@ jobs:
     # A job-level `if` cannot read the `env` context (GitHub rejects the whole
     # workflow file), so the ACT guard lives on the steps only. On a tag push
     # `inputs` is empty, so the gate runs; on a dry run it is skipped.
-    if: ${{ inputs.dry_run != true }}
+    if: ${{ inputs.dry_run != true && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
