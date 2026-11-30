@@ -569,11 +569,10 @@ export async function runPoll(uid: string, opts: PollOptions = {}): Promise<Poll
           listedCount: userPublicMetrics.listed_count,
           updatedAt: FieldValue.serverTimestamp(),
         });
-        enqueue(database.doc(`users/${uid}/includes/${tweet.id}_user_${u.id}`), {
-          tweetId: tweet.id,
-          userId: u.id,
-          kind: "user",
-        });
+        // No `{tweetId}_user_{userId}` includes junction is written: includes.users
+        // is the whole page's bag, so a junction per (tweet, user) pair was a
+        // page-sized cross-product of writes, and no reader uses user junctions
+        // (the device resolves authors from twitter_users by authorId).
       }
 
       // M5: build the page-level media map once per (tweet, includes) pair here.
