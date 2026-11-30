@@ -8,7 +8,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,7 +73,11 @@ fun CrumbsSnackbar(
                     Modifier
                         .semantics(mergeDescendants = true) {
                             contentDescription = actionLabel
-                        }.clickable(role = Role.Button) { onAction() }
+                        }
+                        // 48dp touch target; the label stays caption-sized inside it.
+                        .minimumInteractiveComponentSize()
+                        .clickable(role = Role.Button) { onAction() }
+                        .wrapContentSize(Alignment.Center)
                         .testTag("snackbar-action"),
             )
         }
