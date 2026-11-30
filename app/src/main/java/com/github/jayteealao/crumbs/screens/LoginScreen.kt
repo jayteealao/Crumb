@@ -28,8 +28,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
@@ -178,8 +180,12 @@ fun LoginScreen(
                 Text(
                     text = message.uppercase(),
                     style = typography.captionMono,
-                    color = colors.accent,
-                    modifier = Modifier.testTag("login-auth-error"),
+                    color = colors.error,
+                    // Announced when it appears, not only shown.
+                    modifier =
+                        Modifier
+                            .semantics { liveRegion = LiveRegionMode.Polite }
+                            .testTag("login-auth-error"),
                 )
             }
 
