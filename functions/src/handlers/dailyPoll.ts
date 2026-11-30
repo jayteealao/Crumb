@@ -5,6 +5,13 @@ import { logger } from "firebase-functions/v2";
 const POLL_CONCURRENCY = 4;
 
 /**
+ * No new user is started after this much of the 540 s budget has gone, so a
+ * run that would overrun ends with a logged count of the users it skipped
+ * instead of being killed mid-poll with the tail silently unpolled.
+ */
+const START_DEADLINE_MS = 480_000;
+
+/**
  * Scheduled twice-daily X/Twitter bookmark poll for all linked users.
  *
  * @remarks
@@ -55,14 +62,26 @@ export const dailyPoll = onSchedule(
     const uids = linkedSnap.docs
       .map((doc) => doc.ref.parent.parent?.id)
       .filter((uid): uid is string => Boolean(uid));
+    const startedAt = Date.now();
     let next = 0;
+    let ok = 0;
+    let skipped = 0;
+    const failedByReason: Record<string, number> = {};
     const worker = async (): Promise<void> => {
       while (next < uids.length) {
+        if (Date.now() - startedAt > START_DEADLINE_MS) {
+          skipped = uids.length - next;
+          next = uids.length;
+          return;
+        }
         const uid = uids[next++];
         try {
           const result = await runPoll(uid, { reason: "scheduled", reconcile });
+          if (result.ok) ok++;
+          else failedByReason[result.reason] = (failedByReason[result.reason] ?? 0) + 1;
           logger.info("daily_poll_user_completed", { uid, result });
         } catch (e) {
+          failedByReason.threw = (failedByReason.threw ?? 0) + 1;
           logger.error("daily_poll_user_failed", { uid, error: (e as Error).message, stack: (e as Error).stack });
         }
       }
@@ -71,6 +90,22 @@ export const dailyPoll = onSchedule(
       Array.from({ length: Math.min(POLL_CONCURRENCY, uids.length) }, () => worker()),
     );
 
-    logger.info("daily_poll_completed", { userCount: linkedSnap.docs.length });
+    // One wide end event: a run where most users fail (revoked X app
+    // credentials, depleted API credits) logs at WARN, not as a quiet success.
+    const failed = Object.values(failedByReason).reduce((a, b) => a + b, 0);
+    const summary = {
+      userCount: uids.length,
+      ok,
+      failed,
+      failedByReason,
+      skipped,
+      reconcile,
+      durationMs: Date.now() - startedAt,
+    };
+    if (skipped > 0 || (uids.length > 0 && failed * 2 >= uids.length)) {
+      logger.warn("daily_poll_completed", summary);
+    } else {
+      logger.info("daily_poll_completed", summary);
+    }
   },
 );

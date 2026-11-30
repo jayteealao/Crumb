@@ -18,6 +18,12 @@ const runPollSpy = jest.fn(async (uid: string) => {
   return { ok: true, itemsAdded: 0, itemsFlaggedPendingDelete: 0 };
 });
 
+const logSpy = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+jest.mock("firebase-functions/v2", () => {
+  const actual = jest.requireActual("firebase-functions/v2");
+  return { ...actual, logger: logSpy };
+});
+
 jest.mock("../src/lib/admin", () => ({
   db: () => fakeCtx.db,
   app: () => undefined,
@@ -42,5 +48,26 @@ describe("dailyPoll handler", () => {
     expect(runPollSpy).toHaveBeenCalledTimes(2);
     const uids = runPollSpy.mock.calls.map((c) => c[0]);
     expect(uids.sort()).toEqual(["uid1", "uid2"]);
+  });
+
+  it("ends with one summary event that counts ok and failed users", async () => {
+    runPollSpy.mockClear();
+    logSpy.info.mockClear();
+    logSpy.warn.mockClear();
+    runPollSpy
+      .mockResolvedValueOnce({ ok: true, itemsAdded: 0, itemsFlaggedPendingDelete: 0 })
+      .mockResolvedValueOnce({ ok: false, reason: "x_payment_required" } as never);
+    const runner = dailyPoll as unknown as Runner;
+    await runner.run({ scheduleTime: "2026-05-20T21:00:00Z", jobName: "j" });
+
+    const done = logSpy.warn.mock.calls.find((c) => c[0] === "daily_poll_completed");
+    expect(done?.[1]).toMatchObject({
+      userCount: 2,
+      ok: 1,
+      failed: 1,
+      failedByReason: { x_payment_required: 1 },
+      skipped: 0,
+      reconcile: false,
+    });
   });
 });
