@@ -2,6 +2,7 @@ package com.github.jayteealao.crumbs.screens
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -352,5 +353,23 @@ class LoginScreenTest {
         composeTestRule
             .onRoot()
             .captureRoboImage("src/test/screenshots/LoginScreen_signedIn_dark.png", options)
+    }
+
+    @Test
+    fun loginScreen_emailDialog_labelsFields_andTogglesPasswordVisibility() {
+        composeTestRule.setContent {
+            CrumbsTheme(darkTheme = false) {
+                LoginScreen(
+                    uiState = LoginUiState(emailDialogVisible = true),
+                    onConnectTwitter = {},
+                    onConnectReddit = {},
+                    onSkipAuth = {},
+                )
+            }
+        }
+        composeTestRule.onNodeWithText("EMAIL").assertIsDisplayed()
+        composeTestRule.onNodeWithText("PASSWORD").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("login-password-toggle").assertTextEquals("SHOW").performClick()
+        composeTestRule.onNodeWithTag("login-password-toggle").assertTextEquals("HIDE")
     }
 }
