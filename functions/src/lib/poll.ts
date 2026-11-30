@@ -450,6 +450,7 @@ export async function runPoll(uid: string, opts: PollOptions = {}): Promise<Poll
     // page under a guard that only extends a lease we still hold; a crashed
     // instance simply stops renewing and the short TTL frees it for the next.
     const leaseHolder = claim.holder;
+    let renewFailureLogged = false;
     const renewLease = async (): Promise<void> => {
       try {
         await database.runTransaction(async (tx) => {
@@ -469,8 +470,13 @@ export async function runPoll(uid: string, opts: PollOptions = {}): Promise<Poll
             { merge: true },
           );
         });
-      } catch {
-        // Best-effort renewal; on failure the lease keeps its prior TTL.
+      } catch (e) {
+        // Best-effort renewal; on failure the lease keeps its prior TTL. Logged
+        // once per poll so a later lease race can be traced to this failure.
+        if (!renewFailureLogged) {
+          renewFailureLogged = true;
+          logger.warn("daily_poll_lease_renew_failed", { uid, error: (e as Error).message });
+        }
       }
     };
 
