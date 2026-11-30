@@ -86,12 +86,12 @@ fun OverlayShell(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.32f))
+                    .background(colors.scrim)
                     .drawWithCache {
                         val spacingPx = 8.dp.toPx()
                         val strokePx = 1.dp.toPx()
                         val diagonal = hypot(size.width, size.height)
-                        val hatchColor = Color.Black.copy(alpha = 0.08f)
+                        val hatchColor = colors.scrimHatch
                         onDrawWithContent {
                             drawContent()
                             rotate(degrees = 45f) {

@@ -315,10 +315,7 @@ private fun EmailPasswordSignInDialog(
         // Hatched-scrim brush replaces the plain alpha-60 black backdrop so
         // the email-dialog backdrop matches the rest of the design system
         // (OverlayShell + filter overlay both use the same 32% alpha hatch).
-        HatchedScrim(
-            modifier = Modifier.fillMaxSize(),
-            baseAlpha = 0.32f,
-        )
+        HatchedScrim(modifier = Modifier.fillMaxSize())
         Column(
             modifier =
                 Modifier

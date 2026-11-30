@@ -11,6 +11,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.github.jayteealao.crumbs.designsystem.theme.CrumbsTheme
+import com.github.jayteealao.crumbs.designsystem.theme.LocalCrumbsColors
 import kotlin.math.hypot
 
 // Brutalist 45° hatched scrim — flat black at `baseAlpha` with diagonal
@@ -22,13 +23,13 @@ import kotlin.math.hypot
 @Composable
 fun HatchedScrim(
     modifier: Modifier = Modifier,
-    baseAlpha: Float = 0.32f,
-    hatchColor: Color = Color.Black.copy(alpha = 0.08f),
+    scrimColor: Color = LocalCrumbsColors.current.scrim,
+    hatchColor: Color = LocalCrumbsColors.current.scrimHatch,
     hatchSpacing: Dp = 8.dp,
     hatchAngle: Float = 45f,
 ) {
     Canvas(modifier = modifier) {
-        drawRect(color = Color.Black.copy(alpha = baseAlpha))
+        drawRect(color = scrimColor)
         val spacingPx = hatchSpacing.toPx()
         val strokePx = 1.dp.toPx()
         val diagonal = hypot(size.width, size.height)

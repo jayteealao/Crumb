@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.dp
  */
 fun Modifier.brutalistStrikethrough(
     active: Boolean,
-    color: Color = Color.Black,
+    color: Color,
     strokeWidthDp: Dp = 2.dp,
 ): Modifier =
     this.drawWithContent {
@@ -58,7 +58,7 @@ fun Modifier.brutalistStrikethroughLines(
     active: Boolean,
     layout: () -> TextLayoutResult?,
     fontSizePx: Float,
-    color: Color = Color.Black,
+    color: Color,
     strokeWidthDp: Dp = 2.dp,
 ): Modifier =
     this.drawWithContent {

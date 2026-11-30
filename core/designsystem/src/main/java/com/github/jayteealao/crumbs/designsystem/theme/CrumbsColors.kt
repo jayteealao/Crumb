@@ -22,6 +22,9 @@ data class CrumbsColors(
     val error: Color,
     val success: Color,
     val offsetShadow: Color,
+    // Modal backdrop and its 45-degree hatch lines.
+    val scrim: Color,
+    val scrimHatch: Color,
 )
 
 val LightColors =
@@ -37,6 +40,8 @@ val LightColors =
         error = Color(0xFFA40000),
         success = Color(0xFF206040),
         offsetShadow = Color(0xFF0A0A0A),
+        scrim = Color.Black.copy(alpha = 0.32f),
+        scrimHatch = Color.Black.copy(alpha = 0.08f),
     )
 
 val DarkColors =
@@ -49,4 +54,8 @@ val DarkColors =
         accentOnInk = Color(0xFFB33A0C), // 5.9:1 on the white ink
         error = Color(0xFFFF6B6B),
         offsetShadow = Color(0xFFFFFFFF),
+        // A 32% black barely dims the near-black dark ground: darken harder and
+        // draw the hatch in light ink so it stays visible.
+        scrim = Color.Black.copy(alpha = 0.6f),
+        scrimHatch = Color.White.copy(alpha = 0.08f),
     )
