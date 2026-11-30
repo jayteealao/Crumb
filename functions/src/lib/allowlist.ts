@@ -8,7 +8,7 @@ export const ALLOWLIST_DOC_PATH = "config/allowed_emails";
 /** Structural subset of a callable's `request.auth` (avoids importing the private AuthData type). */
 export interface CallableAuth {
   uid: string;
-  token?: { email?: unknown };
+  token?: { email?: unknown; email_verified?: unknown };
 }
 
 /**
@@ -33,6 +33,11 @@ export async function assertAllowlisted(auth: CallableAuth | undefined): Promise
   }
   const email = auth.token?.email;
   if (typeof email !== "string" || email.length === 0) {
+    throw new HttpsError("permission-denied", "not_allowlisted");
+  }
+  // An email/password account can claim any address without proving it owns
+  // it, so an unverified claim never matches the allowlist.
+  if (auth.token?.email_verified !== true) {
     throw new HttpsError("permission-denied", "not_allowlisted");
   }
   const snap = await db().doc(ALLOWLIST_DOC_PATH).get();

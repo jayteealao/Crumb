@@ -51,7 +51,7 @@ describe("assertAllowlisted", () => {
   it("denies (fails closed) when the allowlist document is missing", async () => {
     setupFake();
     expect(
-      await codeOf(assertAllowlisted({ uid: "u1", token: { email: "owner@example.com" } })),
+      await codeOf(assertAllowlisted({ uid: "u1", token: { email: "owner@example.com", email_verified: true } })),
     ).toBe("permission-denied");
   });
 
@@ -66,11 +66,24 @@ describe("assertAllowlisted", () => {
     ).toBe("permission-denied");
   });
 
+  it("denies an allowlisted email whose claim is not verified", async () => {
+    const ctx = setupFake();
+    ctx.seed(ALLOWLIST_DOC_PATH, { emails: { "owner@example.com": true } });
+    expect(
+      await codeOf(
+        assertAllowlisted({ uid: "u1", token: { email: "owner@example.com", email_verified: false } }),
+      ),
+    ).toBe("permission-denied");
+    expect(
+      await codeOf(assertAllowlisted({ uid: "u1", token: { email: "owner@example.com" } })),
+    ).toBe("permission-denied");
+  });
+
   it("allows an allowlisted email", async () => {
     const ctx = setupFake();
     ctx.seed(ALLOWLIST_DOC_PATH, { emails: { "owner@example.com": true } });
     await expect(
-      assertAllowlisted({ uid: "u1", token: { email: "owner@example.com" } }),
+      assertAllowlisted({ uid: "u1", token: { email: "owner@example.com", email_verified: true } }),
     ).resolves.toBeUndefined();
   });
 
