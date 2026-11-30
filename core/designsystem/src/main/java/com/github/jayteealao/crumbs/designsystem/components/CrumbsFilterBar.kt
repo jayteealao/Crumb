@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -82,7 +83,10 @@ fun CrumbsFilterBar(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .height(34.dp),
+                    // 34dp at normal text, growing with the label's line height at larger
+                    // font sizes. Not an intrinsic height: the sort cell's 48dp touch
+                    // target would then stretch the whole bar.
+                    .height(maxOf(34.dp, with(LocalDensity.current) { typography.captionMono.lineHeight.toDp() } + 18.dp)),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // Count cell — ink bg, accent text.
