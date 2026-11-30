@@ -117,7 +117,7 @@ private fun PreviewBannerSyncErrorLight() {
     CrumbsTheme(darkTheme = false) {
         CrumbsBanner(
             kickerLine = "↳ Sync error",
-            detail = "Twitter session expired",
+            detail = "Your X connection needs renewing",
             ctaLabel = "Reconnect",
             onCta = {},
         )

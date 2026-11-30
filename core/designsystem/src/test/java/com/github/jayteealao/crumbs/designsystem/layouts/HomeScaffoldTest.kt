@@ -96,7 +96,7 @@ class HomeScaffoldTest {
             CrumbsTheme(darkTheme = false) {
                 HomeScaffold(
                     topBar = { StubBlock(label = "topBar", heightDp = 88) },
-                    banner = { StubBlock(label = "ERR · RECONNECT TWITTER", heightDp = 56) },
+                    banner = { StubBlock(label = "RECONNECT X", heightDp = 56) },
                     filterBar = { StubBlock(label = "filterBar", heightDp = 34) },
                     bottomBar = { StubBlock(label = "bottomBar", heightDp = 52) },
                 ) { padding ->
@@ -120,7 +120,7 @@ class HomeScaffoldTest {
             CrumbsTheme(darkTheme = true) {
                 HomeScaffold(
                     topBar = { StubBlock(label = "topBar", heightDp = 88) },
-                    banner = { StubBlock(label = "ERR · RECONNECT TWITTER", heightDp = 56) },
+                    banner = { StubBlock(label = "RECONNECT X", heightDp = 56) },
                     filterBar = { StubBlock(label = "filterBar", heightDp = 34) },
                     bottomBar = { StubBlock(label = "bottomBar", heightDp = 52) },
                 ) { padding ->

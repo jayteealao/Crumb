@@ -140,16 +140,23 @@ fun HomeRoute(
     // Reconnect banner reflects sync_status.linked from the server doc; takes
     // precedence over the legacy 401 banner because the new server-driven
     // flow makes the device's access-token state irrelevant.
-    LaunchedEffect(syncStatus?.linked) {
+    LaunchedEffect(syncStatus?.linked, syncStatus?.lastError) {
         val linked = syncStatus?.linked
         if (linked == false) {
+            // RECONNECT only when the server recorded a failure (revoked or expired
+            // access); a never-linked or deliberately disconnected account is asked
+            // to CONNECT.
             twitterBanner =
-                BannerState(
-                    source = BookmarkSource.Twitter,
-                    kicker = "RECONNECT X",
-                    detail = "Your X connection needs renewing",
-                    ctaLabel = "RECONNECT",
-                )
+                if (syncStatus?.lastError.isNullOrBlank()) {
+                    BannerState(
+                        source = BookmarkSource.Twitter,
+                        kicker = "CONNECT X",
+                        detail = "Connect X to sync your bookmarks",
+                        ctaLabel = "CONNECT",
+                    )
+                } else {
+                    xReconnectBanner
+                }
         } else if (linked == true) {
             twitterBanner = null
         }
@@ -274,14 +281,9 @@ fun HomeRoute(
     LaunchedEffect(Unit) {
         services.syncErrorBus.events.collect { event ->
             when (event) {
+                // The same banner as a server-reported revoke: one name, one message.
                 is SyncErrorEvent.TwitterAuth401 -> {
-                    twitterBanner =
-                        BannerState(
-                            source = BookmarkSource.Twitter,
-                            kicker = "ERR · RECONNECT TWITTER",
-                            detail = "Twitter session expired. Tap to reconnect.",
-                            ctaLabel = "RECONNECT",
-                        )
+                    twitterBanner = xReconnectBanner
                 }
 
                 is SyncErrorEvent.RedditAuth401 -> {
@@ -561,3 +563,12 @@ internal fun RefreshSyncStatusOnSignIn(
         if (isSignedIn) refresh()
     }
 }
+
+/** The banner for X access that was revoked or has expired. */
+private val xReconnectBanner =
+    BannerState(
+        source = BookmarkSource.Twitter,
+        kicker = "RECONNECT X",
+        detail = "Your X connection needs renewing",
+        ctaLabel = "RECONNECT",
+    )

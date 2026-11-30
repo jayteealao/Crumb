@@ -35,7 +35,7 @@ internal val BrutalistOnboardingPages: ImmutableList<OnboardingPageData> =
         OnboardingPageData(
             kicker = "01 / 04",
             title = "LEAVE BREADCRUMBS",
-            body = "SAVE SOCIAL CONTENT WORTH REMEMBERING FROM TWITTER AND REDDIT.",
+            body = "SAVE SOCIAL CONTENT WORTH REMEMBERING FROM X AND REDDIT.",
         ),
         OnboardingPageData(
             kicker = "02 / 04",

@@ -149,8 +149,8 @@ class HomeScreenTest {
                             bannerState =
                                 BannerState(
                                     source = BookmarkSource.Twitter,
-                                    kicker = "ERR · RECONNECT TWITTER",
-                                    detail = "Twitter session expired. Tap to reconnect.",
+                                    kicker = "RECONNECT X",
+                                    detail = "Your X connection needs renewing",
                                     ctaLabel = "RECONNECT",
                                 ),
                         ),
@@ -192,8 +192,8 @@ class HomeScreenTest {
                             bannerState =
                                 BannerState(
                                     source = BookmarkSource.Twitter,
-                                    kicker = "ERR · RECONNECT TWITTER",
-                                    detail = "Twitter session expired. Tap to reconnect.",
+                                    kicker = "RECONNECT X",
+                                    detail = "Your X connection needs renewing",
                                     ctaLabel = "RECONNECT",
                                 ),
                         ),

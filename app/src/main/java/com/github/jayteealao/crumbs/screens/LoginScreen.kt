@@ -212,7 +212,7 @@ fun LoginScreen(
                 Spacer(modifier = Modifier.height(spacing.sm))
                 CrumbsButton(
                     onClick = onLogoutTwitter,
-                    text = "LOGOUT TWITTER",
+                    text = "DISCONNECT X",
                     style = ButtonStyle.Secondary,
                     modifier =
                         Modifier
@@ -222,7 +222,7 @@ fun LoginScreen(
             } else {
                 CrumbsButton(
                     onClick = onConnectTwitter,
-                    text = "CONNECT TWITTER",
+                    text = "CONNECT X",
                     style = ButtonStyle.Secondary,
                     modifier =
                         Modifier

@@ -127,7 +127,7 @@ enum class BookmarkSource {
 
     fun displayName(): String =
         when (this) {
-            Twitter -> "Twitter"
+            Twitter -> "X"
             Reddit -> "Reddit"
         }
 }

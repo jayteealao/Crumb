@@ -168,7 +168,7 @@ fun AllBookmarksScreen(
             if (uiState.twitterConnected && twitterItems != null) {
                 item("twitter-header") {
                     Text(
-                        text = "TWITTER",
+                        text = "X",
                         style = typography.titleSection,
                         color = colors.ink,
                         modifier =
@@ -182,7 +182,7 @@ fun AllBookmarksScreen(
                     tagsMap = uiState.tagsMap,
                     idOf = { it.tweet.id },
                     toBookmark = { item, tags -> item.toBookmark(tags) },
-                    emptyTitle = "NO TWITTER CRUMBS YET",
+                    emptyTitle = "NO X CRUMBS YET",
                     emptyMessage = "Start saving tweets to see them here.",
                 ) { bookmark ->
                     // The legacy repair effects, player binding and card call are shared with

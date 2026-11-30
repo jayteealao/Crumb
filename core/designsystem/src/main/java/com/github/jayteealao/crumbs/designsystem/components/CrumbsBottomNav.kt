@@ -40,7 +40,7 @@ import androidx.compose.ui.semantics.selected as semanticsSelected
 enum class BottomNavTab(
     val label: String,
 ) {
-    TWITTER("Twitter"),
+    TWITTER("X"),
     REDDIT("Reddit"),
     ALL("All"),
     MAP("Map"),
