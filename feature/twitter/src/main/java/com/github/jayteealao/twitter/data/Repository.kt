@@ -8,6 +8,7 @@ import com.github.jayteealao.crumbs.data.FilterState
 import com.github.jayteealao.crumbs.data.TagRepository
 import com.github.jayteealao.crumbs.data.di.ApplicationScope
 import com.github.jayteealao.crumbs.models.BookmarkSource
+import com.github.jayteealao.twitter.data.firestore.FirestoreBookmarkWriter
 import com.github.jayteealao.twitter.data.firestore.FirestoreRepository
 import com.github.jayteealao.twitter.models.TagEntity
 import com.github.jayteealao.twitter.models.TweetData
@@ -39,6 +40,7 @@ class Repository
         private val tweetDao: TweetDao,
         private val authPref: Prefs,
         private val firestoreRepository: FirestoreRepository,
+        private val bookmarkWriter: FirestoreBookmarkWriter,
         private val deletedBookmarkRepository: DeletedBookmarkRepository,
         private val callableService: TwitterCallableService,
         @ApplicationScope private val scope: CoroutineScope,
@@ -202,7 +204,7 @@ class Repository
          */
         suspend fun undoDelete(id: String) {
             deletedBookmarkRepository.undoDelete(id, BookmarkSource.Twitter)
-            runCatching { firestoreRepository.clearDeleted(id) }
+            runCatching { bookmarkWriter.clearDeleted(id) }
                 .onFailure { Timber.w(it, "undoDelete: Firestore clear failed for id=$id") }
         }
 
@@ -213,7 +215,7 @@ class Repository
          */
         suspend fun confirmDeletePending(id: String) {
             deletedBookmarkRepository.softDelete(id, BookmarkSource.Twitter)
-            runCatching { firestoreRepository.markDeleted(id) }
+            runCatching { bookmarkWriter.markDeleted(id) }
                 .onFailure { Timber.w(it, "confirmDeletePending: Firestore mark failed for id=$id") }
         }
 
@@ -223,7 +225,7 @@ class Repository
          */
         suspend fun cancelDeletePending(id: String) {
             tweetDao.updatePendingDelete(id, false)
-            runCatching { firestoreRepository.cancelPendingDelete(id) }
+            runCatching { bookmarkWriter.cancelPendingDelete(id) }
                 .onFailure { Timber.w(it, "cancelDeletePending: Firestore clear failed for id=$id") }
         }
 

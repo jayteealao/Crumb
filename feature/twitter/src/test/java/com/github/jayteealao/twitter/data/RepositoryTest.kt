@@ -78,6 +78,7 @@ class RepositoryTest {
                 tweetDao,
                 authPref,
                 firestoreRepository,
+                mockk(relaxed = true),
                 deletedBookmarkRepository,
                 callableService,
                 scope,
