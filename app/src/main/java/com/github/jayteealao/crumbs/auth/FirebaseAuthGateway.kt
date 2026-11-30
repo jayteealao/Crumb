@@ -4,7 +4,9 @@ import android.content.Context
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.work.WorkManager
+import androidx.work.await
 import com.github.jayteealao.crumbs.db.AppDatabase
+import com.github.jayteealao.crumbs.db.clearAccountCorpus
 import com.github.jayteealao.crumbs.sync.MediaBackfillWorker
 import com.github.jayteealao.crumbs.sync.TwitterSyncWorker
 import com.github.jayteealao.twitter.data.TwitterSyncEnqueuer
@@ -101,27 +103,31 @@ class FirebaseAuthGateway
             // Cancel any in-flight / scheduled sync for the account that just signed
             // out so background work can't keep running (and hitting the network)
             // against a now-signed-out account.
+            // Awaited, so a sync still writing for the old account cannot land rows
+            // after the wipe below.
             if (!uid.isNullOrEmpty()) {
                 runCatching {
                     WorkManager
                         .getInstance(appContext)
                         .cancelUniqueWork(TwitterSyncWorker.uniqueName(uid))
+                        .await()
                 }.onFailure { Timber.w(it, "cancel sync work on signout failed") }
                 runCatching {
                     WorkManager
                         .getInstance(appContext)
                         .cancelUniqueWork(MediaBackfillWorker.UNIQUE_NAME)
+                        .await()
                 }.onFailure { Timber.w(it, "cancel backfill work on signout failed") }
             }
-            // Wipe the local bookmark corpus. None of the Room tables (tweetEntity,
-            // tweet_tags, deleted_bookmarks, reddit_posts, sync_progress, …) are keyed by
-            // uid, so without this a different account signing in on the same device
-            // would see, search, count and tag the previous account's bookmarks alongside
-            // its own — and a server-side account deletion would leave the data on disk.
-            // The next sign-in's cold-start sync rebuilds the corpus from Firestore.
+            // Wipe the account's X bookmark corpus. Its tables are not keyed by uid, so
+            // without this a different account signing in on the same device would see,
+            // search and count the previous account's bookmarks — and a server-side
+            // account deletion would leave them on disk. The next sign-in's cold-start
+            // sync rebuilds the corpus from Firestore. Device-only data (tags, Reddit
+            // bookmarks, local tombstones) is kept: see clearAccountCorpus.
             runCatching {
-                withContext(Dispatchers.IO) { database.get().clearAllTables() }
-            }.onFailure { Timber.w(it, "clearAllTables on signout failed") }
+                withContext(Dispatchers.IO) { database.get().clearAccountCorpus() }
+            }.onFailure { Timber.w(it, "clearing the bookmark corpus on signout failed") }
             // Drop any cached Credential Manager state so the next sign-in re-asks
             // for account selection instead of silently returning the same account.
             runCatching {

@@ -242,10 +242,13 @@ class FirebaseAuthGatewayTest {
         }
 
     @Test
-    fun `signOut wipes the local Room corpus so the next account never sees it`() =
+    fun `signOut wipes the account's corpus, not every table`() =
         runTest {
             gateway.signOut()
 
-            verify(exactly = 1) { database.clearAllTables() }
+            // The targeted wipe runs in one transaction; clearAllTables would also
+            // destroy the device-only tags, Reddit bookmarks and tombstones.
+            verify(exactly = 1) { database.runInTransaction(any<Runnable>()) }
+            verify(exactly = 0) { database.clearAllTables() }
         }
 }
