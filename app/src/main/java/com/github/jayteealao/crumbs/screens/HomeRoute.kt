@@ -250,14 +250,13 @@ fun HomeRoute(
     }
     // Tab-aware SAVED count: Twitter (and the Twitter-backed ALL/MAP tabs) report the
     // live Twitter feed count; Reddit has no count wired and keeps the legacy `000`.
-    // Gated on the same sync_status.linked truth as the feed body's loggedIn gate, so
-    // leftover cached rows can't keep the header non-zero while the body says "connect".
+    // The feed shows saved X bookmarks whether or not X is currently linked, so the
+    // header counts them in both states too.
     val activeCount by remember {
         derivedStateOf {
             resolveSavedCount(
                 tab = selectedTab,
                 twitterCount = twitterCount,
-                twitterLinked = syncStatus?.linked == true,
             )
         }
     }
@@ -508,14 +507,13 @@ fun HomeRoute(
 
 /**
  * SAVED-header count for the active [tab]. Reddit has no count wired and always reports 0; the
- * Twitter-backed tabs (Twitter/All/Map) report [twitterCount] only while [twitterLinked] — the
- * server's `sync_status.linked` flag — so an unlinked session reads 0 even when stale rows remain
- * in the local cache. Pure so the gate is unit-testable without a Compose host.
+ * X-backed tabs (Twitter/All/Map) report [twitterCount], the X bookmarks on the device. They are
+ * counted while X is unlinked too, because the feed keeps showing them then (sign-out wipes them,
+ * so they always belong to the signed-in account). Pure so it is unit-testable without Compose.
  */
 internal fun resolveSavedCount(
     tab: BottomNavTab,
     twitterCount: Int,
-    twitterLinked: Boolean,
 ): Int =
     when (tab) {
         BottomNavTab.REDDIT -> 0
@@ -523,7 +521,7 @@ internal fun resolveSavedCount(
         BottomNavTab.TWITTER,
         BottomNavTab.ALL,
         BottomNavTab.MAP,
-        -> if (twitterLinked) twitterCount else 0
+        -> twitterCount
     }
 
 private const val SYNC_NOTIFICATION_PREFS = "sync_notification_prefs"
