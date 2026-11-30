@@ -3,6 +3,10 @@
 // other in a cycle.
 
 import * as dns from "node:dns";
+// Only the Agent, for its connect-time lookup hook: requests still go through the
+// global fetch. Checked against the Node 20 runtime fetch as well as Node 24.
+// eslint-disable-next-line no-restricted-imports
+import { Agent } from "undici";
 
 // ---------------------------------------------------------------------------
 // SSRF — pure IP classifier (no I/O)
@@ -241,3 +245,39 @@ export function isSafePublicUrl(rawUrl: string): boolean {
   }
   return true;
 }
+
+// ---------------------------------------------------------------------------
+// Connect-time pinning (DNS rebinding)
+// ---------------------------------------------------------------------------
+
+type LookupCallback = (
+  err: (Error & { code?: string }) | null,
+  address: string | dns.LookupAddress[],
+  family?: number,
+) => void;
+
+/**
+ * The lookup the socket itself uses. assertSafeHop resolves the host before the
+ * fetch, but fetch resolves it again to connect, so a rebinding host could
+ * answer public first and private second. Checking the address the socket is
+ * about to connect to closes that gap.
+ */
+export function safeConnectLookup(
+  hostname: string,
+  options: dns.LookupOptions,
+  callback: LookupCallback,
+): void {
+  dns.lookup(hostname, { ...options }, (err, address, family) => {
+    if (err) return callback(err, address as string, family);
+    const list: dns.LookupAddress[] = Array.isArray(address)
+      ? address
+      : [{ address: address as string, family: family ?? 4 }];
+    if (list.length === 0 || list.some((a) => isPrivateIp(a.address))) {
+      return callback(Object.assign(new Error("unsafe_host"), { code: "EUNSAFEHOST" }), "", 0);
+    }
+    callback(null, address, family);
+  });
+}
+
+/** Dispatcher for user-controlled fetches: every connection passes safeConnectLookup. */
+export const pinnedDispatcher = new Agent({ connect: { lookup: safeConnectLookup } });

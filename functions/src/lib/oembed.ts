@@ -14,7 +14,7 @@
 // The import is one-directional: oembed.ts imports pure SSRF helpers from
 // og.ts; og.ts imports oEmbed API from this module. No circular dependency.
 
-import { assertSafeHop, isSafePublicUrl, DnsLookupAll } from "./ssrf";
+import { assertSafeHop, isSafePublicUrl, pinnedDispatcher, DnsLookupAll } from "./ssrf";
 
 /** Byte cap for an oEmbed JSON reply (mirrors the 512 KiB HTML cap in og.ts). */
 const MAX_OEMBED_BYTES = 512 * 1024;
@@ -188,7 +188,9 @@ export async function fetchOembed(
       headers: { accept: "application/json" },
       redirect: "error",
       signal: controller.signal,
-    });
+      // Re-checks the address at connect time (DNS rebinding).
+      dispatcher: pinnedDispatcher,
+    } as unknown as Parameters<typeof fetch>[1]);
     if (!resp.ok) return null;
 
     // Bound the body before parsing: the endpoint href is scraped from attacker-controlled

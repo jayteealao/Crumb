@@ -11,6 +11,7 @@ jest.mock("../src/lib/unfurl-vendor", () => ({
 }));
 
 import { fetchOpenGraph, isSafePublicUrl, isPrivateIp, resolveAndValidateHost } from "../src/lib/og";
+import { safeConnectLookup } from "../src/lib/ssrf";
 import { resolveViaUnfurl } from "../src/lib/unfurl-vendor";
 
 // ---------------------------------------------------------------------------
@@ -1101,5 +1102,15 @@ describe("fetchOpenGraph – oEmbed discovery fallback", () => {
 
     const r = await fetchOpenGraph("https://example.com/media-only", publicLookup);
     expect(r.outcome).toBe("image_only");
+  });
+});
+
+describe("safeConnectLookup (connect-time DNS rebinding guard)", () => {
+
+  it("refuses a host that resolves to a private address at connect time", async () => {
+    const err = await new Promise<Error | null>((resolve) =>
+      safeConnectLookup("localhost", { all: true }, (e) => resolve(e)),
+    );
+    expect(err?.message).toBe("unsafe_host");
   });
 });

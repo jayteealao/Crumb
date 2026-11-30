@@ -16,7 +16,7 @@
 
 import * as dns from "node:dns";
 import { logger } from "firebase-functions/v2";
-import { assertSafeHop, isSafePublicUrl, type DnsLookupAll } from "./ssrf";
+import { assertSafeHop, isSafePublicUrl, pinnedDispatcher, type DnsLookupAll } from "./ssrf";
 import ogs from "open-graph-scraper";
 // The SSRF guards live in ./ssrf (shared with the oEmbed and vendor modules,
 // which og.ts imports); re-exported here for existing callers.
@@ -452,7 +452,9 @@ async function fetchHtmlCapped(
         headers,
         redirect: "manual",
         signal: controller.signal,
-      });
+        // Re-checks the address at connect time (DNS rebinding).
+        dispatcher: pinnedDispatcher,
+      } as unknown as Parameters<typeof fetch>[1]);
 
       // Handle 3xx redirects manually.
       // MAX_REDIRECT_HOPS = max redirect responses followed; N redirects ⇒ N+1 fetches.
