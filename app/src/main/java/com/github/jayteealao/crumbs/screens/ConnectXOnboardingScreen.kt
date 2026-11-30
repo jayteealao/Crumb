@@ -12,6 +12,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.github.jayteealao.crumbs.designsystem.components.ButtonStyle
 import com.github.jayteealao.crumbs.designsystem.components.CrumbsButton
@@ -27,12 +30,14 @@ import com.github.jayteealao.crumbs.designsystem.theme.LocalCrumbsTypography
  * @param onSkip Called when the user taps "Skip for now"; sets the session skip flag and navigates home.
  * @param connecting `true` while the OAuth flow is in progress; disables the connect button and
  *   updates its label to "CONNECTING...".
+ * @param error The last attempt's failure, shown under the button until the next attempt.
  */
 @Composable
 fun ConnectXOnboardingScreen(
     onConnect: () -> Unit,
     onSkip: () -> Unit,
     connecting: Boolean = false,
+    error: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalCrumbsColors.current
@@ -67,6 +72,18 @@ fun ConnectXOnboardingScreen(
             enabled = !connecting,
             modifier = Modifier.testTag("connect-x-button"),
         )
+        if (error != null) {
+            Spacer(Modifier.height(spacing.sm))
+            Text(
+                text = error,
+                style = typography.bodyMono,
+                color = colors.error,
+                modifier =
+                    Modifier
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                        .testTag("connect-x-error"),
+            )
+        }
         Spacer(Modifier.height(spacing.md))
         CrumbsButton(
             onClick = onSkip,

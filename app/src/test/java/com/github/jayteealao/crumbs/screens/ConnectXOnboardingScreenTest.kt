@@ -1,7 +1,10 @@
 package com.github.jayteealao.crumbs.screens
 
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import com.dropbox.differ.SimpleImageComparator
 import com.github.jayteealao.crumbs.designsystem.theme.CrumbsTheme
@@ -63,5 +66,18 @@ class ConnectXOnboardingScreenTest {
         composeTestRule
             .onRoot()
             .captureRoboImage("src/test/screenshots/ConnectXOnboardingScreen_connecting_light.png", options)
+    }
+
+    @Test
+    fun connectX_failure_isShownInline() {
+        composeTestRule.setContent {
+            CrumbsTheme(darkTheme = false) {
+                ConnectXOnboardingScreen(onConnect = {}, onSkip = {}, error = "Couldn't connect to X. Please try again.")
+            }
+        }
+        composeTestRule
+            .onNodeWithTag("connect-x-error")
+            .assertIsDisplayed()
+            .assertTextEquals("Couldn't connect to X. Please try again.")
     }
 }

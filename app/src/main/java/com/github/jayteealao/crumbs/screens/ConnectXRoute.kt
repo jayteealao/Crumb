@@ -1,7 +1,6 @@
 package com.github.jayteealao.crumbs.screens
 
 import android.app.Activity
-import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -49,7 +48,7 @@ class ConnectXViewModel
 
 /**
  * Navigation entry point for the ConnectX destination. Launches the Twitter OAuth Custom Tabs
- * flow via [TwitterOAuthCoordinator] and navigates home on success or shows a toast on failure.
+ * flow via [TwitterOAuthCoordinator] and navigates home on success or shows the failure inline.
  *
  * @param navController Used to navigate back to Home on OAuth success or after the user skips.
  * @param twitterOAuthCoordinator Drives the Custom Tabs OAuth launch and emits [OAuthResult] events.
@@ -66,6 +65,9 @@ fun ConnectXRoute(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     var connecting by remember { mutableStateOf(false) }
+    // Shown inline on the screen until the next attempt: a Toast vanished in a few
+    // seconds and left this blocking screen with no trace of what went wrong.
+    var connectError by remember { mutableStateOf<String?>(null) }
 
     // Closing the consent tab (or pressing Back in it) brings the app back with no
     // result, which left the button stuck on CONNECTING. When the app returns from
@@ -109,7 +111,8 @@ fun ConnectXRoute(
             twitterOAuthCoordinator.consume()
             when (result) {
                 is OAuthResult.Success -> {
-                    Toast.makeText(context, "Connected — bookmarks will appear soon", Toast.LENGTH_SHORT).show()
+                    // No toast: the feed starts its first sync on arrival and shows the
+                    // refresh indicator while bookmarks load.
                     bookmarksViewModel.refreshSyncStatus()
                     navController.navigate(Screens.HOMESCREEN.screenRoute(false)) {
                         popUpTo(Screens.CONNECTX.name) { inclusive = true }
@@ -118,12 +121,11 @@ fun ConnectXRoute(
 
                 is OAuthResult.Failure -> {
                     Timber.w("OAuth failure: ${result.reason}")
-                    val message =
+                    connectError =
                         when (result.reason) {
                             OAuthResult.Failure.REASON_UNAUTHENTICATED -> "Sign in to connect X. Please sign in first."
                             else -> "Couldn't connect to X. Please try again."
                         }
-                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -131,14 +133,16 @@ fun ConnectXRoute(
 
     ConnectXOnboardingScreen(
         connecting = connecting,
+        error = connectError,
         onConnect = {
             val activity = context as? Activity ?: return@ConnectXOnboardingScreen
+            connectError = null
             connecting = true
             coroutineScope.launch {
                 runCatching { twitterOAuthCoordinator.launchAuthorize(activity) }
                     .onFailure {
                         connecting = false
-                        Toast.makeText(context, "Couldn't start sign-in — try again", Toast.LENGTH_LONG).show()
+                        connectError = "Couldn't open X sign-in. Please try again."
                     }
             }
         },
