@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { onRequest } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions/v2";
 
@@ -99,7 +100,9 @@ export const oauthCallback = onRequest(async (req, res) => {
     } catch (err: unknown) {
       if (err instanceof InvalidPkceStateError) {
         logger.warn("oauth_callback_nonce_rejected", {
-          nonce: claims.nonce,
+          // A short digest ties retries of one callback together without
+          // logging the nonce itself.
+          nonceHash: createHash("sha256").update(claims.nonce).digest("hex").slice(0, 12),
           uid: claims.uid,
           reason: err.message,
         });

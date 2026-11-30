@@ -169,6 +169,16 @@ export function failureForStatus(
   return "x_request_failed";
 }
 
+// The request path with the X user id masked and the query (pagination token)
+// dropped, so retry logs carry no per-user identifiers.
+function endpointOf(url: string): string {
+  try {
+    return new URL(url).pathname.replace(/\/users\/[^/]+/, "/users/:id");
+  } catch {
+    return "unparseable";
+  }
+}
+
 interface BackoffOutcome {
   /** The successful (or non-retryable) response; null when every retry failed. */
   resp: Response | null;
@@ -195,7 +205,7 @@ async function fetchWithBackoff(
     } catch (networkErr) {
       if (attempt === MAX_RETRIES) {
         logger.warn("daily_poll_network_error_exhausted", {
-          url,
+          endpoint: endpointOf(url),
           attempt,
           code: (networkErr as Error).message,
         });
@@ -203,7 +213,7 @@ async function fetchWithBackoff(
       }
       const waitMs = Math.min(BACKOFF_BASE_MS * Math.pow(2, attempt), MAX_BACKOFF_WAIT_MS);
       logger.warn("daily_poll_network_error_retry", {
-        url,
+        endpoint: endpointOf(url),
         attempt,
         code: (networkErr as Error).message,
         waitMs,
@@ -228,7 +238,12 @@ async function fetchWithBackoff(
       waitMs = BACKOFF_BASE_MS * Math.pow(2, attempt);
     }
     const capped = Math.min(waitMs, MAX_BACKOFF_WAIT_MS);
-    logger.warn("daily_poll_backoff", { url, attempt, status: resp.status, waitMs: capped });
+    logger.warn("daily_poll_backoff", {
+      endpoint: endpointOf(url),
+      attempt,
+      status: resp.status,
+      waitMs: capped,
+    });
     await onBeforeWait();
     await new Promise((r) => setTimeout(r, capped));
   }
