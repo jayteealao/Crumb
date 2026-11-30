@@ -125,10 +125,9 @@ class Repository
          */
         val isSyncIncomplete: StateFlow<Boolean> = _isSyncIncomplete.asStateFlow()
 
-        fun saveTweetEntities(
-            tweetEntities: TweetEntities,
-            uploadToFirestore: Boolean = true,
-        ) {
+        // Room only: the server is the single writer of the Firestore corpus, so
+        // the device never uploads tweets.
+        fun saveTweetEntities(tweetEntities: TweetEntities) {
             tweetDao.insertTweetEntitiesAtomic(
                 tweetEntities.tweetEntity,
                 tweetEntities.tweetReferencedTweets.mapNotNull { it.tweet },
@@ -142,12 +141,6 @@ class Repository
                 tweetEntities.mediaKeys,
                 tweetEntities.pollIds,
             )
-            // Also upload to Firestore for backup
-            if (uploadToFirestore) {
-                scope.launch(Dispatchers.IO) {
-                    firestoreRepository.uploadTweet(tweetEntities)
-                }
-            }
         }
 
         /**
@@ -174,7 +167,7 @@ class Repository
                     firestoreRepository.fetchSingleTweetEntities(tweetId)
                         ?: return@withContext false
                 if (entities.tweetMediaEntity.isEmpty()) return@withContext false
-                saveTweetEntities(entities, uploadToFirestore = false)
+                saveTweetEntities(entities)
                 entities.tweetMediaEntity
                     .filter { !it.videoVariants.isNullOrEmpty() }
                     .forEach { tweetDao.updateMedia(it) }
@@ -229,7 +222,7 @@ class Repository
                     firestoreRepository.fetchSingleTweetEntities(tweetId)
                         ?: return@withContext false
                 if (entities.tweetReferencedTweets.none { it.tweet != null }) return@withContext false
-                saveTweetEntities(entities, uploadToFirestore = false)
+                saveTweetEntities(entities)
                 true
             }
 

@@ -9,7 +9,6 @@ import com.google.firebase.firestore.CollectionReference
 import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.Source
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
@@ -44,7 +43,6 @@ class FirestoreRepository
             private const val METRICS_COLLECTION = "metrics"
             private const val INCLUDES_COLLECTION = "includes"
             private const val TEXT_ANNOTATIONS_COLLECTION = "textAnnotations"
-            private const val BATCH_SIZE = 500
             private const val MAX_BOOKMARK_READ = 10_000
             private const val READ_PAGE_SIZE = 500
             private const val MAX_PAGE_HOPS = 50
@@ -817,69 +815,6 @@ class FirestoreRepository
                 null
             }
 
-        // The upload paths below become dead code after `cutover-migration` removes
-        // the device-side X HTTP wiring. Path rewrites still land here so any
-        // residual invocation continues to write under the user's sub-collections.
-        suspend fun uploadTweet(tweetEntities: TweetEntities) =
-            withContext(Dispatchers.IO) {
-                try {
-                    val uid = requireUid()
-                    val tweetId = tweetEntities.tweetEntity.id
-
-                    val tweetRef = tweetsCol(uid).document(tweetId)
-                    val existingSnapshot = tweetRef.get().await()
-                    val isFirstWrite = !existingSnapshot.exists()
-                    if (!isFirstWrite) {
-                        Timber.d("Tweet already in Firestore — merging only")
-                    }
-
-                    val batch = db.batch()
-                    batch.set(tweetRef, FirestoreTweet.fromTweetEntity(tweetEntities.tweetEntity), SetOptions.merge())
-
-                    if (!isFirstWrite) {
-                        batch.commit().await()
-                        return@withContext
-                    }
-
-                    tweetEntities.twitterUserEntity.forEach { user ->
-                        val userRef = twitterUsersCol(uid).document()
-                        batch.set(userRef, FirestoreUser.fromTwitterUserEntity(user))
-                    }
-
-                    val metricsRef = metricsCol(uid).document()
-                    batch.set(metricsRef, FirestoreMetrics.fromTweetPublicMetrics(tweetEntities.tweetPublicMetrics))
-
-                    tweetEntities.tweetMediaEntity.forEach { media ->
-                        val mediaRef = mediaCol(uid).document()
-                        batch.set(mediaRef, FirestoreMedia.fromTweetMediaEntity(media))
-                    }
-
-                    tweetEntities.tweetIncludesEntity.forEach { include ->
-                        val includeRef = includesCol(uid).document()
-                        batch.set(includeRef, FirestoreIncludes.fromTweetIncludesEntity(include))
-                    }
-
-                    tweetEntities.tweetTextEntity.forEach { annotation ->
-                        val annotationRef = textAnnotationsCol(uid).document()
-                        batch.set(annotationRef, FirestoreTextAnnotation.fromTweetTextEntityAnnotation(annotation))
-                    }
-
-                    batch.commit().await()
-                    Timber.d("Successfully uploaded tweet to Firestore")
-                } catch (e: Exception) {
-                    Timber.e(e, "Error uploading tweet to Firestore")
-                }
-            }
-
-        suspend fun uploadTweets(tweets: List<TweetEntities>) =
-            withContext(Dispatchers.IO) {
-                tweets.chunked(BATCH_SIZE).forEach { batch ->
-                    batch.forEach { tweetEntities ->
-                        uploadTweet(tweetEntities)
-                    }
-                }
-            }
-
         /**
          * Swipe-right (confirm-delete) write. Stamps the user's per-item decision on
          * the server doc so the next daily poll skips it. `FieldValue.serverTimestamp()`
@@ -956,31 +891,4 @@ class FirestoreRepository
                     throw e
                 }
             }
-
-        suspend fun syncLocalToFirestore(
-            localTweets: List<TweetEntity>,
-            getTweetEntitiesForId: suspend (String) -> TweetEntities?,
-        ) = withContext(Dispatchers.IO) {
-            try {
-                val firestoreIds = getAllTweetIds()
-                val localIds = localTweets.map { it.id }.toSet()
-                val missingInFirestore = localIds - firestoreIds
-
-                if (missingInFirestore.isEmpty()) {
-                    Timber.d("All local tweets already exist in Firestore")
-                    return@withContext
-                }
-
-                Timber.d("Syncing ${missingInFirestore.size} local tweets to Firestore")
-
-                missingInFirestore.forEach { tweetId ->
-                    val tweetEntities = getTweetEntitiesForId(tweetId)
-                    if (tweetEntities != null) {
-                        uploadTweet(tweetEntities)
-                    }
-                }
-            } catch (e: Exception) {
-                Timber.e(e, "Error syncing local tweets to Firestore")
-            }
-        }
     }
