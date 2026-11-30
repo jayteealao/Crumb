@@ -17,7 +17,7 @@
 //     has an active pagination bug (see lib/twitter-api.ts).
 
 import { logger } from "firebase-functions/v2";
-import { FieldValue, Timestamp } from "firebase-admin/firestore";
+import { FieldPath, FieldValue, Timestamp } from "firebase-admin/firestore";
 import type { DocumentReference, WriteBatch, Firestore } from "firebase-admin/firestore";
 
 import { db } from "./admin";
@@ -227,6 +227,26 @@ async function scanStoredBookmarks(database: Firestore, uid: string): Promise<St
     if (data.deleted === true) deletedSet.add(d.id);
   }
   return { existingIds, deletedSet, liveCount: existingIds.size - deletedSet.size };
+}
+
+// The ids among `ids` that are stored as real bookmarks (not quoted bodies),
+// read in `in` chunks of 30 (the Firestore limit for a documentId `in` filter).
+async function storedBookmarkIdsAmong(
+  database: Firestore,
+  uid: string,
+  ids: string[],
+): Promise<Set<string>> {
+  const stored = new Set<string>();
+  for (let i = 0; i < ids.length; i += 30) {
+    const snap = await database
+      .collection(`users/${uid}/tweets`)
+      .where(FieldPath.documentId(), "in", ids.slice(i, i + 30))
+      .get();
+    for (const d of snap.docs) {
+      if ((d.data() as Record<string, unknown>)?.referenced !== true) stored.add(d.id);
+    }
+  }
+  return stored;
 }
 
 async function releaseLeaseWithError(
@@ -484,11 +504,28 @@ export async function runPoll(uid: string, opts: PollOptions = {}): Promise<Poll
     // here removes the second read pass the pending_delete diff used to make. A full
     // keyset/incremental redesign (storing known ids in a summary doc) would eliminate
     // the O(n) scan entirely; that larger redesign remains as future work.
-    const { existingIds, deletedSet } = storedScan ?? (await scanStoredBookmarks(database, uid));
     // Ids collected THIS poll as real bookmarks — a quoted body for one of these must
     // not be enqueued (path dedup keeps whichever write came first, and a quoted body
     // processed before its own collected entry would otherwise win).
     const collectedIds = new Set(collected.map(({ tweet }) => tweet.id));
+    // The whole-corpus scan is needed only when the diff can flag something (the
+    // poll saw the whole list). The common incremental poll that stopped on
+    // overlap reads just the quoted ids it is about to write, so it no longer
+    // bills one read per stored doc on every run.
+    let existingIds: Set<string>;
+    let deletedSet: Set<string>;
+    if (storedScan || !stoppedOnOverlap) {
+      ({ existingIds, deletedSet } = storedScan ?? (await scanStoredBookmarks(database, uid)));
+    } else {
+      const quotedIds = new Set<string>();
+      for (const { tweet } of collected) {
+        for (const r of tweet.referenced_tweets ?? []) {
+          if (r.type === "quoted" && !collectedIds.has(r.id)) quotedIds.add(r.id);
+        }
+      }
+      existingIds = await storedBookmarkIdsAmong(database, uid, [...quotedIds]);
+      deletedSet = new Set<string>();
+    }
 
     // Sub-step 4f: batched writes with content-derived composite IDs.
     const writes: Array<[DocumentReference, Record<string, unknown>]> = [];

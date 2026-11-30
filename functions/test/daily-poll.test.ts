@@ -553,6 +553,33 @@ describe("runPoll (daily-poll)", () => {
     expect(ctx.store.get("users/uid1/tweets/300")?.pending_delete).toBe(false);
   });
 
+  it("(r) an overlap poll reads only the quoted ids, not the whole corpus, and keeps a stored bookmark", async () => {
+    const ctx = setupFake();
+    setLinkedSyncStatus(ctx, "uid1", { latest_tweet_id: "300" });
+    ctx.seed("users/uid1/tweets/300", { id: "300" });
+    ctx.seed("users/uid1/tweets/50", { id: "50" });
+    jest
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(tokenResponse())
+      .mockResolvedValueOnce(
+        jsonResponse({
+          data: [{ id: "400", referenced_tweets: [{ id: "50", type: "quoted" }] }, { id: "300" }],
+          includes: { tweets: [{ id: "50", text: "quoted" }] },
+          meta: {},
+        }),
+      );
+
+    const result = await runPoll("uid1", { reason: "scheduled" });
+
+    expect(result).toEqual({ ok: true, itemsAdded: 1, itemsFlaggedPendingDelete: 0 });
+    const corpusScans = ctx.journal.filter(
+      (e): e is Extract<JournalEntry, { op: "queryGet" }> =>
+        e.op === "queryGet" && e.path === "users/uid1/tweets" && !e.where,
+    );
+    expect(corpusScans).toHaveLength(0);
+    expect(ctx.store.get("users/uid1/tweets/50")?.referenced).toBeUndefined();
+  });
+
   it("(m) finally-block visibility: daily_poll_finally_failed is logged synchronously when sync_status set throws", async () => {
     // Inject a throw on the SUCCESS-path sync_status write (predicate matches
     // only the patch with lastPolledAt, leaving the lease-tx write intact).
