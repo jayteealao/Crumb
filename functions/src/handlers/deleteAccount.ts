@@ -92,9 +92,9 @@ export const deleteAccount = onCall(
     }
 
     // ── 1. Delete all Firestore sub-collections ──────────────────────────
-    const sweep = async (): Promise<number> => {
+    const sweepCollection = async (subcol: string): Promise<number> => {
       let deleted = 0;
-      for (const subcol of USER_SUBCOLLECTIONS) {
+      {
         const colRef = database.collection(`users/${uid}/${subcol}`);
         let lastDoc: QueryDocumentSnapshot | undefined;
         let pageEmpty = false;
@@ -129,9 +129,20 @@ export const deleteAccount = onCall(
         }
       }
 
+      return deleted;
+    };
+    const sweep = async (): Promise<number> => {
+      // The data collections are independent, so they are swept in parallel;
+      // sync_status (which holds the erasure's poll lease) goes last.
+      const counts = await Promise.all(
+        USER_SUBCOLLECTIONS.filter((c) => c !== "sync_status").map(
+          sweepCollection,
+        ),
+      );
+      const statusCount = await sweepCollection("sync_status");
       // ── 2. Delete the top-level users/{uid} document ─────────────────────
       await database.doc(`users/${uid}`).delete();
-      return deleted;
+      return counts.reduce((a, b) => a + b, statusCount);
     };
     let totalDeleted = await sweep();
 
