@@ -1,5 +1,6 @@
 package com.github.jayteealao.twitter.data
 
+import com.github.jayteealao.twitter.data.dto.SyncStatus
 import com.google.android.gms.tasks.Task
 import com.google.android.gms.tasks.Tasks
 import com.google.firebase.auth.FirebaseAuth
@@ -156,6 +157,19 @@ class SyncStatusRepositoryTest {
             val repo = SyncStatusRepository(firestore, auth)
             assertNull(repo.refresh())
             assertNull(repo.flow.value)
+        }
+
+    @Test
+    fun debugSeed_survivesRefreshWithoutASignedInUser() =
+        runTest {
+            every { auth.currentUser } returns null
+            val repo = SyncStatusRepository(firestore, auth)
+            repo.seedForDebug(SyncStatus(linked = true))
+
+            val result = repo.refresh(force = true)
+
+            assertTrue(result?.linked == true)
+            assertTrue(repo.flow.value?.linked == true)
         }
 
     @Test

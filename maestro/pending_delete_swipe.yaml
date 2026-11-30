@@ -8,6 +8,12 @@ appId: com.github.jayteealao.crumbs
     clearState: true
     arguments:
       debug_action: "seed_pending_delete"
+# clearState always lands on the login screen; wait for it so the skip below does not
+# race a slow cold start (the conditional check alone runs before the screen draws).
+- extendedWaitUntil:
+    visible:
+      id: "login-skip-auth"
+    timeout: 30000
 - runFlow:
     when:
       visible:
@@ -28,19 +34,26 @@ appId: com.github.jayteealao.crumbs
 - assertVisible:
     id: "bookmark-card-strikethrough"
 - takeScreenshot: pending_delete_01_strikethrough
+# A swipe from the card centre (`from: id`) travels under half the card width, which
+# the swipe box does not treat as a dismissal, so both swipes cross most of the card's
+# width along its row. Sorted newest first: debug-pending-2 is the top card, debug-pending-1
+# the second (rows measured on a 1080x2400 phone). Both swipes start clear of the
+# screen edges, where gesture navigation would take them as Back.
+- assertVisible:
+    id: "bookmark-card-pending-debug-pending-1"
 - swipe:
-    direction: LEFT
-    from:
-      id: "bookmark-card-pending-debug-pending-1"
+    start: "88%, 37%"
+    end: "8%, 37%"
 - extendedWaitUntil:
     notVisible:
       id: "bookmark-card-pending-debug-pending-1"
     timeout: 5000
 - takeScreenshot: pending_delete_02_after_confirm_swipe
+- assertVisible:
+    id: "bookmark-card-pending-debug-pending-2"
 - swipe:
-    direction: RIGHT
-    from:
-      id: "bookmark-card-pending-debug-pending-2"
+    start: "12%, 22%"
+    end: "92%, 22%"
 - extendedWaitUntil:
     notVisible:
       id: "bookmark-card-strikethrough"

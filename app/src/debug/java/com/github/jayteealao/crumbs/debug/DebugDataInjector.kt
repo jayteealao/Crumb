@@ -113,6 +113,9 @@ class DebugDataInjector
         suspend fun seedPendingDelete() =
             withContext(Dispatchers.IO) {
                 seedAuthTokens()
+                // The Twitter feed is gated on sync_status.linked; open the gate so the
+                // seeded rows render without a signed-in, linked account.
+                seedSyncStatus(linked = true)
                 val dao = db.tweetDao()
                 val user =
                     TwitterUserEntity(

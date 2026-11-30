@@ -40,6 +40,11 @@ class SyncStatusRepository
         @Volatile
         private var lastFetchMs: Long = 0L
 
+        // Set only by [seedForDebug]: the seeded value stands in for the server read,
+        // so a refresh without a signed-in user (the debug skip-auth path) keeps it.
+        @Volatile
+        private var debugSeeded: Boolean = false
+
         // Serializes the throttle check-then-fetch so two concurrent callers that
         // both clear the throttle window do not each issue a server round-trip.
         private val refreshMutex = Mutex()
@@ -50,6 +55,7 @@ class SyncStatusRepository
          * the cached value without a network round-trip.
          */
         suspend fun refresh(force: Boolean = false): SyncStatus? {
+            if (debugSeeded) return _flow.value
             val uid =
                 auth.currentUser?.uid ?: run {
                     _flow.value = null
@@ -127,12 +133,13 @@ class SyncStatusRepository
         /**
          * Debug-only mutator used by Maestro pre-seeds (`debug_action=seed_sync_status`).
          * Bypasses Firestore — pushes a synthesized `SyncStatus` straight into the
-         * flow + sets the throttle clock so a subsequent foreground refresh does
-         * not immediately wipe it. Production callers MUST NOT invoke this.
+         * flow and pins it, so a later refresh (signed in or not) returns the seed
+         * instead of wiping it. Production callers MUST NOT invoke this.
          */
         fun seedForDebug(status: SyncStatus?) {
             _flow.value = status
             lastFetchMs = System.currentTimeMillis()
+            debugSeeded = true
         }
 
         companion object {
