@@ -659,6 +659,30 @@ class TwitterSyncWorkerTest {
         }
 
     @Test
+    fun success_reconcilesPendingDeleteFlags_andAFailedReconcileStillSucceeds() =
+        runTest {
+            every { syncFacade.fetchMissingTweetsStream(any(), any(), any()) } returns flowOf<SyncEmission>()
+            coEvery { syncFacade.reconcilePendingDelete() } throws IllegalStateException("firestore down")
+
+            val result =
+                runTwitterSync(
+                    ctx = context,
+                    syncFacade = syncFacade,
+                    syncProgressDao = syncProgressDao,
+                    deletedBookmarkRepository = deletedBookmarkRepository,
+                    authGateway = authGateway,
+                    enqueuedUid = null,
+                    runAsForegroundService = false,
+                    runAttemptCount = 0,
+                    setForegroundInfo = {},
+                    commitBatch = { _, _ -> },
+                )
+
+            assertEquals(ListenableWorker.Result.success(), result)
+            coVerify(exactly = 1) { syncFacade.reconcilePendingDelete() }
+        }
+
+    @Test
     fun backgroundSuccess_withNewItems_doesNotPostTerminal() =
         runTest {
             // Pull-to-refresh / sign-in re-triggers run as background work (no ongoing

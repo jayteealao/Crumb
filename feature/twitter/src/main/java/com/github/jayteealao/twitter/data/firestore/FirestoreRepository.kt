@@ -151,6 +151,29 @@ class FirestoreRepository
             }
 
         /**
+         * Ids of the signed-in user's bookmarks the server flags pending_delete (the
+         * poll's "removed on X" signal), or null when the query fails. A single
+         * equality query on an auto-indexed field.
+         */
+        suspend fun getPendingDeleteIds(): Set<String>? =
+            withContext(Dispatchers.IO) {
+                try {
+                    val uid = requireUid()
+                    tweetsCol(uid)
+                        .whereEqualTo("pending_delete", true)
+                        .get()
+                        .await()
+                        .documents
+                        .filter { it.getBoolean("referenced") != true && it.getBoolean("deleted") != true }
+                        .map { it.id }
+                        .toSet()
+                } catch (e: Exception) {
+                    Timber.w(e, "getPendingDeleteIds failed")
+                    null
+                }
+            }
+
+        /**
          * Returns the net bookmark count from Firestore using three cheap aggregate `count()`
          * queries (one read operation each, no document data transferred):
          *  1. Total documents in the user's tweets sub-collection.

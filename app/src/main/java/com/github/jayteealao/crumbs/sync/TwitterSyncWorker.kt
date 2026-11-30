@@ -371,6 +371,18 @@ internal suspend fun runTwitterSync(
                 }
 
             Timber.tag("IncrementalSync").i("completed totalBatches=$batchIdx uid=$uid")
+            // Flags the poll set or cleared on tweets this device already holds never
+            // arrive with a batch (only missing tweets are fetched): mirror them here.
+            // Best-effort: a failed read leaves local flags as they were.
+            try {
+                if (!syncFacade.reconcilePendingDelete()) {
+                    Timber.tag("IncrementalSync").w("pending_delete_reconcile_skipped")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.tag("IncrementalSync").w(e, "pending_delete_reconcile_failed")
+            }
             WorkResult.success()
         } catch (e: SyncStreamStop) {
             when (e.reason) {

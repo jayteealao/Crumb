@@ -535,6 +535,22 @@ interface TweetDao {
         value: Boolean,
     )
 
+    /** Ids of local tweets currently flagged pending_delete. */
+    @Query("SELECT id FROM tweetEntity WHERE pending_delete = 1")
+    suspend fun getPendingDeleteIds(): List<String>
+
+    /**
+     * Mirrors the server's pending_delete set onto local rows: rows in [flagged] are
+     * set, every other flagged row is cleared. One transaction.
+     */
+    @Transaction
+    suspend fun applyPendingDeleteSet(flagged: Set<String>) {
+        for (id in getPendingDeleteIds()) {
+            if (id !in flagged) updatePendingDelete(id, false)
+        }
+        for (id in flagged) updatePendingDelete(id, true)
+    }
+
     // Tag operations
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertTag(tag: TagEntity)

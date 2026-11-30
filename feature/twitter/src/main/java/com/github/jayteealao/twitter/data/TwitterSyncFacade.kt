@@ -45,6 +45,14 @@ interface TwitterSyncFacade {
         resumeFrom: SyncCursor = SyncCursor(),
     ): Flow<SyncEmission>
 
+    /**
+     * Mirrors the server's pending_delete flags onto local rows. The incremental
+     * sync only fetches tweets the device lacks, so a flag the poll sets or clears
+     * on an already-synced tweet reaches the device only through this. Returns
+     * false when the server set could not be read (local flags left untouched).
+     */
+    suspend fun reconcilePendingDelete(): Boolean
+
     // --- Backfill sweep queries (used by MediaBackfillWorker) ---
 
     /** Keyset-paginated IDs of non-referenced, non-tombstoned tweets with no media rows. */

@@ -31,6 +31,12 @@ class TwitterSyncFacadeImpl
             resumeFrom: SyncCursor,
         ): Flow<SyncEmission> = firestoreRepository.fetchTweetsNotInLocalStream(localIds, deletedIds, resumeFrom)
 
+        override suspend fun reconcilePendingDelete(): Boolean {
+            val flagged = firestoreRepository.getPendingDeleteIds() ?: return false
+            tweetDao.applyPendingDeleteSet(flagged)
+            return true
+        }
+
         override suspend fun getTweetsWithoutMedia(
             afterId: String,
             limit: Int,
