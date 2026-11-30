@@ -135,7 +135,18 @@ export const backfillQuotedTweets = onCall(
           expansions: "author_id",
           "user.fields": USERFIELDS,
         }).toString();
-      const resp = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
+      // Bounded per chunk: one stalled socket must not eat the whole 540 s budget
+      // of up to 50 sequential chunk fetches.
+      let resp: Response;
+      try {
+        resp = await fetch(url, {
+          headers: { Authorization: `Bearer ${accessToken}` },
+          signal: AbortSignal.timeout(15_000),
+        });
+      } catch (e) {
+        logger.warn("backfill_quotes_chunk_failed", { uid, error: (e as Error).name });
+        continue;
+      }
       if (!resp.ok) {
         logger.warn("backfill_quotes_chunk_failed", { uid, status: resp.status });
         continue;
