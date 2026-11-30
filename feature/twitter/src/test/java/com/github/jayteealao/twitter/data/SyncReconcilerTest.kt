@@ -33,9 +33,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * Unit tests for [Repository.reconcileIfIncomplete] — the per-session completeness gate that
+ * Unit tests for [SyncReconciler.reconcileIfIncomplete] — the per-session completeness gate that
  * compares local Room count against the Firestore aggregate total and re-kicks the sync when
- * the gap exceeds [Repository.RECONCILIATION_TOLERANCE] (5).
+ * the gap exceeds the reconcile tolerance (5).
  *
  * All Firestore I/O and Room queries are mocked. The gate is a per-uid [java.util.Set]
  * (`reconciledUids`), so [auth]'s `currentUser.uid` drives both the "already checked this
@@ -52,7 +52,7 @@ class SyncReconcilerTest {
     private lateinit var syncEnqueuer: TwitterSyncEnqueuer
     private lateinit var syncProgressDao: SyncProgressDao
     private lateinit var auth: FirebaseAuth
-    private lateinit var repository: Repository
+    private lateinit var repository: SyncReconciler
 
     // Backing flow for countSyncedFlow — tests can advance it to simulate Room catching up.
     private val countFlow = MutableStateFlow(0)
@@ -79,16 +79,12 @@ class SyncReconcilerTest {
         stubUid("test-uid")
 
         repository =
-            Repository(
+            SyncReconciler(
                 tweetDao = tweetDao,
-                authPref = mockk(relaxed = true),
                 firestoreRepository = firestoreRepository,
-                deletedBookmarkRepository = mockk(relaxed = true),
-                callableService = mockk(relaxed = true),
-                scope = CoroutineScope(dispatcher),
                 syncEnqueuer = syncEnqueuer,
-                syncProgressDao = syncProgressDao,
                 auth = auth,
+                scope = CoroutineScope(dispatcher),
             )
     }
 

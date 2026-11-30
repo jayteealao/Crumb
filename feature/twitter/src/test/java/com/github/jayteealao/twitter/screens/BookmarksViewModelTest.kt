@@ -8,6 +8,7 @@ import com.github.jayteealao.crumbs.models.Bookmark
 import com.github.jayteealao.crumbs.models.BookmarkSource
 import com.github.jayteealao.crumbs.models.ContentType
 import com.github.jayteealao.crumbs.models.VideoVariant
+import com.github.jayteealao.twitter.data.LegacyCorpusRepair
 import com.github.jayteealao.twitter.data.Repository
 import com.github.jayteealao.twitter.data.SyncStatusRepository
 import com.github.jayteealao.twitter.data.TwitterSnackbarEvent
@@ -63,6 +64,8 @@ class BookmarksViewModelTest {
     private val dispatcher = StandardTestDispatcher()
 
     private lateinit var repository: Repository
+
+    private val legacyCorpusRepair: LegacyCorpusRepair = mockk(relaxed = true)
     private lateinit var syncStatusRepository: SyncStatusRepository
     private lateinit var vm: BookmarksViewModel
 
@@ -95,6 +98,8 @@ class BookmarksViewModelTest {
                 savedStateHandle = SavedStateHandle(),
                 repository = repository,
                 syncStatusRepository = syncStatusRepository,
+                syncReconciler = mockk(relaxed = true),
+                legacyCorpusRepair = legacyCorpusRepair,
             )
     }
 
@@ -153,10 +158,10 @@ class BookmarksViewModelTest {
     @Test
     fun refetchMediaIfMissing_firstCall_invokesRepositoryOnce() =
         runTest(dispatcher) {
-            coEvery { repository.refetchTweetMedia("t1") } returns true
+            coEvery { legacyCorpusRepair.refetchTweetMedia("t1") } returns true
             vm.refetchMediaIfMissing("t1")
             advanceUntilIdle()
-            coVerify(exactly = 1) { repository.refetchTweetMedia("t1") }
+            coVerify(exactly = 1) { legacyCorpusRepair.refetchTweetMedia("t1") }
         }
 
     @Test
@@ -168,13 +173,13 @@ class BookmarksViewModelTest {
             advanceUntilIdle()
             vm.refetchMediaIfMissing("t1")
             advanceUntilIdle()
-            coVerify(exactly = 1) { repository.refetchTweetMedia("t1") }
+            coVerify(exactly = 1) { legacyCorpusRepair.refetchTweetMedia("t1") }
         }
 
     @Test
     fun refetchMediaIfMissing_repositoryThrows_isSwallowedAndAttemptStillRecorded() =
         runTest(dispatcher) {
-            coEvery { repository.refetchTweetMedia("t1") } throws RuntimeException("network down")
+            coEvery { legacyCorpusRepair.refetchTweetMedia("t1") } throws RuntimeException("network down")
             // runCatching in the ViewModel swallows the failure — the card settles to
             // text-only rather than crashing.
             vm.refetchMediaIfMissing("t1")
@@ -183,7 +188,7 @@ class BookmarksViewModelTest {
             // re-hit the repository even though the first attempt failed.
             vm.refetchMediaIfMissing("t1")
             advanceUntilIdle()
-            coVerify(exactly = 1) { repository.refetchTweetMedia("t1") }
+            coVerify(exactly = 1) { legacyCorpusRepair.refetchTweetMedia("t1") }
         }
 
     @Test
@@ -192,8 +197,8 @@ class BookmarksViewModelTest {
             vm.refetchMediaIfMissing("t1")
             vm.refetchMediaIfMissing("t2")
             advanceUntilIdle()
-            coVerify(exactly = 1) { repository.refetchTweetMedia("t1") }
-            coVerify(exactly = 1) { repository.refetchTweetMedia("t2") }
+            coVerify(exactly = 1) { legacyCorpusRepair.refetchTweetMedia("t1") }
+            coVerify(exactly = 1) { legacyCorpusRepair.refetchTweetMedia("t2") }
         }
 
     // -------------------------------------------------------------------------
@@ -204,10 +209,10 @@ class BookmarksViewModelTest {
     @Test
     fun refetchLinksIfMissing_firstCall_invokesRepositoryOnce() =
         runTest(dispatcher) {
-            coEvery { repository.refetchTweetLinks("t1") } returns true
+            coEvery { legacyCorpusRepair.refetchTweetLinks("t1") } returns true
             vm.refetchLinksIfMissing("t1")
             advanceUntilIdle()
-            coVerify(exactly = 1) { repository.refetchTweetLinks("t1") }
+            coVerify(exactly = 1) { legacyCorpusRepair.refetchTweetLinks("t1") }
         }
 
     @Test
@@ -219,13 +224,13 @@ class BookmarksViewModelTest {
             advanceUntilIdle()
             vm.refetchLinksIfMissing("t1")
             advanceUntilIdle()
-            coVerify(exactly = 1) { repository.refetchTweetLinks("t1") }
+            coVerify(exactly = 1) { legacyCorpusRepair.refetchTweetLinks("t1") }
         }
 
     @Test
     fun refetchLinksIfMissing_repositoryThrows_isSwallowedAndAttemptStillRecorded() =
         runTest(dispatcher) {
-            coEvery { repository.refetchTweetLinks("t1") } throws RuntimeException("network down")
+            coEvery { legacyCorpusRepair.refetchTweetLinks("t1") } throws RuntimeException("network down")
             // runCatching in the ViewModel swallows the failure — the card settles to
             // text-only rather than crashing.
             vm.refetchLinksIfMissing("t1")
@@ -234,7 +239,7 @@ class BookmarksViewModelTest {
             // re-hit the repository even though the first attempt failed.
             vm.refetchLinksIfMissing("t1")
             advanceUntilIdle()
-            coVerify(exactly = 1) { repository.refetchTweetLinks("t1") }
+            coVerify(exactly = 1) { legacyCorpusRepair.refetchTweetLinks("t1") }
         }
 
     @Test
@@ -243,8 +248,8 @@ class BookmarksViewModelTest {
             vm.refetchLinksIfMissing("t1")
             vm.refetchLinksIfMissing("t2")
             advanceUntilIdle()
-            coVerify(exactly = 1) { repository.refetchTweetLinks("t1") }
-            coVerify(exactly = 1) { repository.refetchTweetLinks("t2") }
+            coVerify(exactly = 1) { legacyCorpusRepair.refetchTweetLinks("t1") }
+            coVerify(exactly = 1) { legacyCorpusRepair.refetchTweetLinks("t2") }
         }
 
     // -------------------------------------------------------------------------
@@ -255,10 +260,10 @@ class BookmarksViewModelTest {
     @Test
     fun refetchQuotesIfMissing_firstCall_invokesRepositoryOnce() =
         runTest(dispatcher) {
-            coEvery { repository.refetchTweetQuotes("t1") } returns true
+            coEvery { legacyCorpusRepair.refetchTweetQuotes("t1") } returns true
             vm.refetchQuotesIfMissing("t1")
             advanceUntilIdle()
-            coVerify(exactly = 1) { repository.refetchTweetQuotes("t1") }
+            coVerify(exactly = 1) { legacyCorpusRepair.refetchTweetQuotes("t1") }
         }
 
     @Test
@@ -270,13 +275,13 @@ class BookmarksViewModelTest {
             advanceUntilIdle()
             vm.refetchQuotesIfMissing("t1")
             advanceUntilIdle()
-            coVerify(exactly = 1) { repository.refetchTweetQuotes("t1") }
+            coVerify(exactly = 1) { legacyCorpusRepair.refetchTweetQuotes("t1") }
         }
 
     @Test
     fun refetchQuotesIfMissing_repositoryThrows_isSwallowedAndAttemptStillRecorded() =
         runTest(dispatcher) {
-            coEvery { repository.refetchTweetQuotes("t1") } throws RuntimeException("network down")
+            coEvery { legacyCorpusRepair.refetchTweetQuotes("t1") } throws RuntimeException("network down")
             // runCatching in the ViewModel swallows the failure — the card settles to
             // "unavailable" rather than crashing.
             vm.refetchQuotesIfMissing("t1")
@@ -285,7 +290,7 @@ class BookmarksViewModelTest {
             // re-hit the repository even though the first attempt failed.
             vm.refetchQuotesIfMissing("t1")
             advanceUntilIdle()
-            coVerify(exactly = 1) { repository.refetchTweetQuotes("t1") }
+            coVerify(exactly = 1) { legacyCorpusRepair.refetchTweetQuotes("t1") }
         }
 
     @Test
@@ -294,8 +299,8 @@ class BookmarksViewModelTest {
             vm.refetchQuotesIfMissing("t1")
             vm.refetchQuotesIfMissing("t2")
             advanceUntilIdle()
-            coVerify(exactly = 1) { repository.refetchTweetQuotes("t1") }
-            coVerify(exactly = 1) { repository.refetchTweetQuotes("t2") }
+            coVerify(exactly = 1) { legacyCorpusRepair.refetchTweetQuotes("t1") }
+            coVerify(exactly = 1) { legacyCorpusRepair.refetchTweetQuotes("t2") }
         }
 
     // -------------------------------------------------------------------------

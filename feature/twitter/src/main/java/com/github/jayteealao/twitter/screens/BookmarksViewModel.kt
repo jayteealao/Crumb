@@ -13,7 +13,9 @@ import androidx.paging.cachedIn
 import com.github.jayteealao.crumbs.data.FilterState
 import com.github.jayteealao.crumbs.data.TagFilterDelegate
 import com.github.jayteealao.crumbs.models.Bookmark
+import com.github.jayteealao.twitter.data.LegacyCorpusRepair
 import com.github.jayteealao.twitter.data.Repository
+import com.github.jayteealao.twitter.data.SyncReconciler
 import com.github.jayteealao.twitter.data.SyncStatusRepository
 import com.github.jayteealao.twitter.data.TwitterSnackbarEvent
 import com.github.jayteealao.twitter.data.dto.SyncStatus
@@ -48,6 +50,8 @@ class BookmarksViewModel
         private val savedStateHandle: SavedStateHandle,
         private val repository: Repository,
         private val syncStatusRepository: SyncStatusRepository,
+        private val syncReconciler: SyncReconciler,
+        private val legacyCorpusRepair: LegacyCorpusRepair,
     ) : ViewModel() {
         init {
             // Kick off an initial sync_status read so the reconnect banner can
@@ -90,7 +94,7 @@ class BookmarksViewModel
          * flight; auto-clears reactively once Room catches up. Observed by [HomeRoute] to drive
          * the "CATCHING UP" count-header affordance.
          */
-        val isSyncIncomplete: StateFlow<Boolean> = repository.isSyncIncomplete
+        val isSyncIncomplete: StateFlow<Boolean> = syncReconciler.isSyncIncomplete
 
         /**
          * Cold-start completeness check: compare local Room count against the Firestore server
@@ -98,7 +102,7 @@ class BookmarksViewModel
          * gate in [Repository]). Called from [HomeRoute] via a [LaunchedEffect] keyed on sign-in.
          */
         fun checkAndReconcile() {
-            viewModelScope.launch { repository.reconcileIfIncomplete() }
+            viewModelScope.launch { syncReconciler.reconcileIfIncomplete() }
         }
 
         fun pagingFlowData(): Flow<PagingData<TweetData>> = pagingFlow
@@ -146,21 +150,21 @@ class BookmarksViewModel
          * text-only and is not retried until the next session (the one-time backfill
          * worker repairs the back-catalogue in bulk).
          */
-        fun refetchMediaIfMissing(tweetId: String) = lazyRefetch("media", tweetId) { repository.refetchTweetMedia(tweetId) }
+        fun refetchMediaIfMissing(tweetId: String) = lazyRefetch("media", tweetId) { legacyCorpusRepair.refetchTweetMedia(tweetId) }
 
         /**
          * Lazy on-view link re-fetch (link-previews AC). Attempts at most one re-fetch per
          * tweet per session; on success the server-enriched url entity lands and Room
          * invalidation re-emits the card as a Link with its preview.
          */
-        fun refetchLinksIfMissing(tweetId: String) = lazyRefetch("link", tweetId) { repository.refetchTweetLinks(tweetId) }
+        fun refetchLinksIfMissing(tweetId: String) = lazyRefetch("link", tweetId) { legacyCorpusRepair.refetchTweetLinks(tweetId) }
 
         /**
          * Lazy on-view quoted-body re-fetch (quoted-tweets AC). Attempts at most one
          * re-fetch per tweet per session; on success the server-written quoted body lands
          * and Room invalidation re-emits the card with the rendered quote.
          */
-        fun refetchQuotesIfMissing(tweetId: String) = lazyRefetch("quote", tweetId) { repository.refetchTweetQuotes(tweetId) }
+        fun refetchQuotesIfMissing(tweetId: String) = lazyRefetch("quote", tweetId) { legacyCorpusRepair.refetchTweetQuotes(tweetId) }
 
         // ---- Inline video (single shared, leak-free ExoPlayer) ----
         //

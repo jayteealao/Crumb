@@ -76,7 +76,7 @@ class MediaBackfillWorker(
         }
 
         val syncFacade = entry.twitterSyncFacade()
-        val repository = entry.repository()
+        val repair = entry.legacyCorpusRepair()
         val cursors = SweepCursors(ctx, uid)
 
         // Cumulative count across all four sweeps, surfaced as a NON-foreground
@@ -96,7 +96,7 @@ class MediaBackfillWorker(
                 runBackfillSweep(
                     "media-less",
                     { after -> syncFacade.getTweetsWithoutMedia(after, BATCH_SIZE) },
-                    { id -> repository.refetchTweetMedia(id) },
+                    { id -> repair.refetchTweetMedia(id) },
                     onPageProcessed,
                     startCursor = cursors.get("media-less"),
                 ).also { cursors.put("media-less", it) }
@@ -104,7 +104,7 @@ class MediaBackfillWorker(
                 runBackfillSweep(
                     "variants-empty",
                     { after -> syncFacade.getVideoTweetsWithoutVariants(after, BATCH_SIZE) },
-                    { id -> repository.refetchTweetMedia(id) },
+                    { id -> repair.refetchTweetMedia(id) },
                     onPageProcessed,
                     startCursor = cursors.get("variants-empty"),
                 ).also { cursors.put("variants-empty", it) }
@@ -115,7 +115,7 @@ class MediaBackfillWorker(
                 runBackfillSweep(
                     "external-link",
                     { after -> syncFacade.getExternalLinkTweetsWithoutPreview(after, BATCH_SIZE) },
-                    { id -> repository.refetchTweetLinks(id) },
+                    { id -> repair.refetchTweetLinks(id) },
                     onPageProcessed,
                     startCursor = cursors.get("external-link"),
                 ).also { cursors.put("external-link", it) }
@@ -126,7 +126,7 @@ class MediaBackfillWorker(
                 runBackfillSweep(
                     "quoted-body",
                     { after -> syncFacade.getQuoteTweetsWithoutBody(after, BATCH_SIZE) },
-                    { id -> repository.refetchTweetQuotes(id) },
+                    { id -> repair.refetchTweetQuotes(id) },
                     onPageProcessed,
                     startCursor = cursors.get("quoted-body"),
                 ).also { cursors.put("quoted-body", it) }

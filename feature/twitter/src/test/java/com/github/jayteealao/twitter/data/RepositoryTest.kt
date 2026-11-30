@@ -82,8 +82,6 @@ class RepositoryTest {
                 callableService,
                 scope,
                 syncEnqueuer,
-                syncProgressDao,
-                auth,
             )
     }
 

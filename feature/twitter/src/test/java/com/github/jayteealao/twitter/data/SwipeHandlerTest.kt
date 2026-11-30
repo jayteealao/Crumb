@@ -67,8 +67,6 @@ class SwipeHandlerTest {
             callableService = callableService,
             scope = scope,
             syncEnqueuer = noOpSyncEnqueuer,
-            syncProgressDao = mockk<SyncProgressDao>(relaxed = true),
-            auth = mockk<FirebaseAuth>(relaxed = true),
         )
 
     @Test
