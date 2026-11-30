@@ -48,6 +48,7 @@ import java.util.TimeZone
  * @param onDisconnectClick Called after the user confirms the disconnect action in the dialog.
  * @param disconnecting True while the disconnect call is in flight; disables the button.
  * @param disconnectError A failed disconnect's message, shown under the button until retried.
+ * @param onConnectClick Opens the connect flow; the action offered while X is not linked.
  */
 @Composable
 fun SettingsScreen(
@@ -56,6 +57,7 @@ fun SettingsScreen(
     onDeleteAccountClick: () -> Unit = {},
     disconnecting: Boolean = false,
     disconnectError: String? = null,
+    onConnectClick: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalCrumbsColors.current
@@ -89,19 +91,32 @@ fun SettingsScreen(
             modifier = Modifier.testTag("settings-x-kicker"),
         )
         Spacer(Modifier.height(spacing.xs))
+        // null = the status is still loading: a neutral CHECKING, never a red
+        // DISCONNECTED flash before the server answers.
+        val linked = syncStatus?.linked
         Text(
-            text = if (syncStatus?.linked == true) "CONNECTED" else "DISCONNECTED",
+            text =
+                when (linked) {
+                    null -> "CHECKING..."
+                    true -> "CONNECTED"
+                    false -> "DISCONNECTED"
+                },
             style = typography.bodyMono,
-            color = if (syncStatus?.linked == true) colors.success else colors.error,
+            color =
+                when (linked) {
+                    null -> colors.onSurfaceVariant
+                    true -> colors.success
+                    false -> colors.error
+                },
             modifier =
                 Modifier
                     .testTag("settings-x-state")
                     .semantics {
                         stateDescription =
-                            if (syncStatus?.linked == true) {
-                                "X sync enabled"
-                            } else {
-                                "X sync disabled"
+                            when (linked) {
+                                null -> "Checking X sync"
+                                true -> "X sync enabled"
+                                false -> "X sync disabled"
                             }
                     },
         )
@@ -123,13 +138,23 @@ fun SettingsScreen(
             )
         }
         Spacer(Modifier.height(spacing.lg))
-        CrumbsButton(
-            onClick = { showConfirm = true },
-            text = if (disconnecting) "DISCONNECTING..." else "DISCONNECT X",
-            enabled = !disconnecting,
-            style = ButtonStyle.Secondary,
-            modifier = Modifier.testTag("settings-disconnect-x"),
-        )
+        if (linked == false) {
+            // Nothing to disconnect: offer the way back in instead.
+            CrumbsButton(
+                onClick = onConnectClick,
+                text = "CONNECT X",
+                style = ButtonStyle.Primary,
+                modifier = Modifier.testTag("settings-connect-x"),
+            )
+        } else {
+            CrumbsButton(
+                onClick = { showConfirm = true },
+                text = if (disconnecting) "DISCONNECTING..." else "DISCONNECT X",
+                enabled = !disconnecting && linked == true,
+                style = ButtonStyle.Secondary,
+                modifier = Modifier.testTag("settings-disconnect-x"),
+            )
+        }
         if (disconnectError != null) {
             Spacer(Modifier.height(spacing.xs))
             Text(

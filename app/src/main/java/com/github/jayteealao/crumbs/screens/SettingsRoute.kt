@@ -57,6 +57,7 @@ fun SettingsRoute(
             disconnecting = true
             bookmarksViewModel.disconnectX()
         },
+        onConnectClick = { navController.navigate(Screens.CONNECTX.name) },
         onDeleteAccountClick = {
             navController.navigate(Screens.DELETE_ACCOUNT.name)
         },

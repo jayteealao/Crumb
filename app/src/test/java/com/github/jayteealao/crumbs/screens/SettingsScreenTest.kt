@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
@@ -156,5 +157,20 @@ class SettingsScreenTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("settings-disconnect-x").assertIsEnabled()
         composeTestRule.onNodeWithTag("settings-disconnect-error").assertIsDisplayed()
+    }
+
+    @Test
+    fun settings_loading_showsChecking_andUnlinked_offersConnect() {
+        var status by androidx.compose.runtime.mutableStateOf<SyncStatus?>(null)
+        composeTestRule.setContent {
+            CrumbsTheme(darkTheme = false) {
+                SettingsScreen(syncStatus = status, onDisconnectClick = {})
+            }
+        }
+        composeTestRule.onNodeWithTag("settings-x-state").assertTextEquals("CHECKING...")
+        status = SyncStatus(linked = false)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings-connect-x").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings-disconnect-x").assertDoesNotExist()
     }
 }
