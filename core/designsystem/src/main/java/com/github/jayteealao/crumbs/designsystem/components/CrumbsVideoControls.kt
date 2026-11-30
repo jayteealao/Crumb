@@ -12,10 +12,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -55,7 +57,8 @@ internal fun CrumbsVideoControls(
             modifier
                 .fillMaxWidth()
                 .background(colors.surface)
-                .padding(horizontal = 10.dp, vertical = 6.dp)
+                // No vertical padding: the 48dp touch targets below set the row height.
+                .padding(horizontal = 10.dp)
                 .testTag("bookmark-card-video-controls"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -67,7 +70,8 @@ internal fun CrumbsVideoControls(
             color = colors.ink,
             modifier =
                 Modifier
-                    .clickable(enabled = playPause.isEnabled) { playPause.onClick() }
+                    .minimumInteractiveComponentSize()
+                    .clickable(enabled = playPause.isEnabled, role = Role.Button) { playPause.onClick() }
                     .padding(horizontal = 4.dp)
                     .testTag("video-play-pause"),
         )
@@ -106,8 +110,9 @@ internal fun CrumbsVideoControls(
             color = colors.ink,
             modifier =
                 Modifier
+                    .minimumInteractiveComponentSize()
+                    .clickable(enabled = mute.isEnabled, role = Role.Button) { mute.onClick() }
                     .width(36.dp)
-                    .clickable(enabled = mute.isEnabled) { mute.onClick() }
                     .testTag("video-mute"),
         )
     }
