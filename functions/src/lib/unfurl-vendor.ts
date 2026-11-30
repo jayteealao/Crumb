@@ -21,7 +21,7 @@
 // different vendor by replacing the adapter class in this file.
 
 import { GoogleAuth, IdTokenClient } from "google-auth-library";
-import { assertSafeHop, isSafePublicUrl, DnsLookupAll } from "./og";
+import { assertSafeHop, isSafePublicUrl, DnsLookupAll } from "./ssrf";
 
 // ---------------------------------------------------------------------------
 // Vendor-agnostic interface

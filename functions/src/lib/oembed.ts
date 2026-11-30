@@ -14,7 +14,7 @@
 // The import is one-directional: oembed.ts imports pure SSRF helpers from
 // og.ts; og.ts imports oEmbed API from this module. No circular dependency.
 
-import { assertSafeHop, isSafePublicUrl, DnsLookupAll } from "./og";
+import { assertSafeHop, isSafePublicUrl, DnsLookupAll } from "./ssrf";
 
 /** Byte cap for an oEmbed JSON reply (mirrors the 512 KiB HTML cap in og.ts). */
 const MAX_OEMBED_BYTES = 512 * 1024;
