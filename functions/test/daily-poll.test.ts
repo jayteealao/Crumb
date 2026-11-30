@@ -516,6 +516,26 @@ describe("runPoll (daily-poll)", () => {
     expect(lastSet.data.poll_lease).toBeNull();
   });
 
+  it("(p) a re-bookmarked stored tweet ahead of a new bookmark does not hide it", async () => {
+    const ctx = setupFake();
+    setLinkedSyncStatus(ctx, "uid1", { latest_tweet_id: "300" });
+    ctx.seed("users/uid1/tweets/100", { id: "100" });
+    jest
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(tokenResponse())
+      .mockResolvedValueOnce(
+        jsonResponse({ data: [{ id: "100" }, { id: "250" }], meta: { next_token: "more" } }),
+      );
+
+    const result = await runPoll("uid1", { reason: "scheduled" });
+
+    // 250 is at or below the boundary but not stored: a new bookmark of an old
+    // tweet, collected even though a stored tweet came first on the page. The
+    // poll still stops after this page.
+    expect(result).toEqual({ ok: true, itemsAdded: 1, itemsFlaggedPendingDelete: 0 });
+    expect(ctx.store.has("users/uid1/tweets/250")).toBe(true);
+  });
+
   it("(m) finally-block visibility: daily_poll_finally_failed is logged synchronously when sync_status set throws", async () => {
     // Inject a throw on the SUCCESS-path sync_status write (predicate matches
     // only the patch with lastPolledAt, leaving the lease-tx write intact).

@@ -443,13 +443,17 @@ export async function runPoll(uid: string, opts: PollOptions = {}): Promise<Poll
           const existing = await existingRef.get();
           if (existing.exists && (existing.data() as Record<string, unknown> | undefined)?.referenced !== true) {
             // Genuinely already stored as a BOOKMARK → real overlap. Record as seen
-            // but do not re-write. An incremental poll stops here; a reconcile pass
+            // but do not re-write. An incremental poll finishes THIS page and then
+            // stops: the list is ordered by bookmark activity, so a re-bookmarked
+            // stored tweet can sit ahead of new bookmarks on the same page, and
+            // breaking here would drop them on every later poll. A reconcile pass
             // keeps walking so every still-bookmarked tweet is seen.
             seenIds.add(tweet.id);
-            if (fullScan) continue;
-            stoppedOnOverlap = true;
-            stop = true;
-            break;
+            if (!fullScan) {
+              stoppedOnOverlap = true;
+              stop = true;
+            }
+            continue;
           }
           // Not stored yet — or stored only as another tweet's quoted body
           // (referenced=true) — → fall through and collect it as a new bookmark;
