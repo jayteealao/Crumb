@@ -22,7 +22,7 @@ import type { DocumentReference, WriteBatch, Firestore } from "firebase-admin/fi
 
 import { db } from "./admin";
 import { buildBookmarksUrl, USERS_ME_URL } from "./twitter-api";
-import { normalizeCreatedAt } from "./tweet-utils";
+import { metricsDocFields, tweetDocFields, userDocFields } from "./doc-shape";
 import { assertValidUid } from "./uid";
 import {
   refreshXToken,
@@ -736,22 +736,12 @@ export async function runPoll(uid: string, opts: PollOptions = {}): Promise<Poll
     }
 
     for (const { tweet, includes } of collected) {
-      const { public_metrics, ...tweetWithoutMetrics } = tweet;
-      // Tweet doc: spread the raw X-API snake_case payload first (preserves
-      // every field for future readers), then overlay camelCase aliases the
-      // Android FirestoreTweet / FirestoreRepository.getAllTweetIds reader
-      // requires. Without these, getAllTweetIds() returns 0 ids and the
-      // device's Room cache never hydrates from server-written docs.
+      const { public_metrics } = tweet;
+      // Tweet doc: the raw X-API payload plus the camelCase aliases the Android
+      // reader requires (lib/doc-shape.ts). Without them getAllTweetIds() returns
+      // 0 ids and the device's Room cache never hydrates from server-written docs.
       const tweetDoc: Record<string, unknown> = {
-        ...tweetWithoutMetrics,
-        tweetId: tweet.id,
-        authorId: (tweet as Record<string, unknown>).author_id,
-        // Normalize the camelCase createdAt the Android reader and orderBy("createdAt")
-        // depend on to canonical ISO-8601; the raw snake_case created_at from the spread
-        // above is left verbatim for future readers.
-        createdAt: normalizeCreatedAt((tweet as Record<string, unknown>).created_at),
-        conversationId: (tweet as Record<string, unknown>).conversation_id,
-        inReplyToUserId: (tweet as Record<string, unknown>).in_reply_to_user_id,
+        ...tweetDocFields(tweet as Record<string, unknown>),
         // Explicit so a doc that previously existed only as another tweet's quoted
         // body (referenced=true) is PROMOTED to a real bookmark by this merge.
         referenced: false,
@@ -769,16 +759,8 @@ export async function runPoll(uid: string, opts: PollOptions = {}): Promise<Poll
         // Metrics doc: same shape contract — snake_case raw + camelCase aliases
         // the Android FirestoreMetrics reader expects (likeCount, retweetCount,
         // replyCount, quoteCount, bookmarkCount, impressionCount).
-        const pm = public_metrics as Record<string, unknown>;
         enqueue(database.doc(`users/${uid}/metrics/${tweet.id}`), {
-          ...pm,
-          tweetId: tweet.id,
-          likeCount: pm.like_count,
-          retweetCount: pm.retweet_count,
-          replyCount: pm.reply_count,
-          quoteCount: pm.quote_count,
-          bookmarkCount: pm.bookmark_count,
-          impressionCount: pm.impression_count,
+          ...metricsDocFields(tweet.id, public_metrics as Record<string, unknown>),
           updatedAt: FieldValue.serverTimestamp(),
         });
       }
@@ -787,20 +769,8 @@ export async function runPoll(uid: string, opts: PollOptions = {}): Promise<Poll
       for (const u of includesUsers) {
         // User doc: snake_case raw + camelCase aliases for Android FirestoreUser
         // (userId, profileImageUrl, verifiedType, followersCount, etc.).
-        const ur = u as Record<string, unknown>;
-        const userPublicMetrics =
-          (ur.public_metrics as Record<string, unknown> | undefined) ?? {};
         enqueue(database.doc(`users/${uid}/twitter_users/${u.id}`), {
-          ...ur,
-          userId: u.id,
-          profileImageUrl: ur.profile_image_url,
-          verifiedType: ur.verified_type,
-          pinnedTweetId: ur.pinned_tweet_id,
-          createdAt: ur.created_at,
-          followersCount: userPublicMetrics.followers_count,
-          followingCount: userPublicMetrics.following_count,
-          tweetCount: userPublicMetrics.tweet_count,
-          listedCount: userPublicMetrics.listed_count,
+          ...userDocFields(u as Record<string, unknown>),
           updatedAt: FieldValue.serverTimestamp(),
         });
         // No `{tweetId}_user_{userId}` includes junction is written: includes.users
@@ -869,15 +839,8 @@ export async function runPoll(uid: string, opts: PollOptions = {}): Promise<Poll
           const qt = includesTweets.find((t) => t.id === r.id);
           const isRealBookmark = qt !== undefined && (existingIds.has(qt.id) || collectedIds.has(qt.id));
           if (qt && !isRealBookmark) {
-            const qtr = qt as Record<string, unknown>;
-            const { public_metrics: _qtMetrics, ...qtWithoutMetrics } = qtr;
             enqueue(database.doc(`users/${uid}/tweets/${qt.id}`), {
-              ...qtWithoutMetrics,
-              tweetId: qt.id,
-              authorId: qtr.author_id,
-              createdAt: normalizeCreatedAt(qtr.created_at),
-              conversationId: qtr.conversation_id,
-              inReplyToUserId: qtr.in_reply_to_user_id,
+              ...tweetDocFields(qt as Record<string, unknown>),
               referenced: true,
               pending_delete: false,
               updatedAt: FieldValue.serverTimestamp(),

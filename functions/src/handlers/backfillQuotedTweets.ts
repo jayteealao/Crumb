@@ -44,7 +44,7 @@ export const backfillQuotedTweets = onCall(
     const { getRefreshToken } = await import("../lib/secrets");
     const { refreshXTokenWithSignal } = await import("../lib/oauthRefresh");
     const { X_API_BASE, TWEETFIELDS, USERFIELDS } = await import("../lib/twitter-api");
-    const { normalizeCreatedAt } = await import("../lib/tweet-utils");
+    const { tweetDocFields, userDocFields } = await import("../lib/doc-shape");
 
     const database = db();
 
@@ -161,12 +161,7 @@ export const backfillQuotedTweets = onCall(
         batch.set(
           database.doc(`users/${uid}/tweets/${id}`),
           {
-            ...qt,
-            tweetId: id,
-            authorId: qt.author_id,
-            createdAt: normalizeCreatedAt(qt.created_at),
-            conversationId: qt.conversation_id,
-            inReplyToUserId: qt.in_reply_to_user_id,
+            ...tweetDocFields(qt),
             referenced: true,
             pending_delete: false,
             retrievedAt: FieldValue.serverTimestamp(),
@@ -177,14 +172,10 @@ export const backfillQuotedTweets = onCall(
         written++;
       }
       for (const u of json.includes?.users ?? []) {
-        const ur = u as Record<string, unknown>;
         batch.set(
           database.doc(`users/${uid}/twitter_users/${u.id}`),
           {
-            ...ur,
-            userId: u.id,
-            profileImageUrl: ur.profile_image_url,
-            verifiedType: ur.verified_type,
+            ...userDocFields(u),
             updatedAt: FieldValue.serverTimestamp(),
           },
           { merge: true },
