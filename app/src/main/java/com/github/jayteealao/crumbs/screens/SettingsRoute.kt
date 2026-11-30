@@ -3,6 +3,9 @@ package com.github.jayteealao.crumbs.screens
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import com.github.jayteealao.crumbs.Screens
@@ -23,12 +26,23 @@ fun SettingsRoute(
     bookmarksViewModel: BookmarksViewModel,
 ) {
     val syncStatus by bookmarksViewModel.syncStatus.collectAsStateWithLifecycle()
+    var disconnecting by remember { mutableStateOf(false) }
+    var disconnectError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         bookmarksViewModel.disconnectEvents.collect { event ->
-            if (event is DisconnectEvent.Success) {
-                navController.navigate(Screens.CONNECTX.name) {
-                    popUpTo(Screens.SETTINGS.name) { inclusive = true }
+            disconnecting = false
+            when (event) {
+                is DisconnectEvent.Success -> {
+                    navController.navigate(Screens.CONNECTX.name) {
+                        popUpTo(Screens.SETTINGS.name) { inclusive = true }
+                    }
+                }
+
+                // A failed disconnect is privacy-relevant: say so, and keep the person
+                // here to retry (the account is still connected).
+                is DisconnectEvent.Failure -> {
+                    disconnectError = "Couldn't disconnect X. Check your connection and try again."
                 }
             }
         }
@@ -36,7 +50,13 @@ fun SettingsRoute(
 
     SettingsScreen(
         syncStatus = syncStatus,
-        onDisconnectClick = { bookmarksViewModel.disconnectX() },
+        disconnecting = disconnecting,
+        disconnectError = disconnectError,
+        onDisconnectClick = {
+            disconnectError = null
+            disconnecting = true
+            bookmarksViewModel.disconnectX()
+        },
         onDeleteAccountClick = {
             navController.navigate(Screens.DELETE_ACCOUNT.name)
         },

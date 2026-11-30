@@ -21,6 +21,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import com.github.jayteealao.crumbs.designsystem.components.ButtonStyle
@@ -44,12 +46,16 @@ import java.util.TimeZone
  * @param syncStatus Server-reported sync state, or `null` while loading; drives the connection
  *   status label, last-polled timestamp, and error row.
  * @param onDisconnectClick Called after the user confirms the disconnect action in the dialog.
+ * @param disconnecting True while the disconnect call is in flight; disables the button.
+ * @param disconnectError A failed disconnect's message, shown under the button until retried.
  */
 @Composable
 fun SettingsScreen(
     syncStatus: SyncStatus?,
     onDisconnectClick: () -> Unit,
     onDeleteAccountClick: () -> Unit = {},
+    disconnecting: Boolean = false,
+    disconnectError: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalCrumbsColors.current
@@ -119,10 +125,23 @@ fun SettingsScreen(
         Spacer(Modifier.height(spacing.lg))
         CrumbsButton(
             onClick = { showConfirm = true },
-            text = "DISCONNECT X",
+            text = if (disconnecting) "DISCONNECTING..." else "DISCONNECT X",
+            enabled = !disconnecting,
             style = ButtonStyle.Secondary,
             modifier = Modifier.testTag("settings-disconnect-x"),
         )
+        if (disconnectError != null) {
+            Spacer(Modifier.height(spacing.xs))
+            Text(
+                text = disconnectError,
+                style = typography.bodyMono,
+                color = colors.error,
+                modifier =
+                    Modifier
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                        .testTag("settings-disconnect-error"),
+            )
+        }
 
         Spacer(Modifier.height(spacing.xl))
 

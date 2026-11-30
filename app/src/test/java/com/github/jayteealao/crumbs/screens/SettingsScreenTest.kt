@@ -1,7 +1,11 @@
 package com.github.jayteealao.crumbs.screens
 
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
@@ -130,5 +134,27 @@ class SettingsScreenTest {
         composeTestRule
             .onRoot()
             .captureRoboImage("src/test/screenshots/SettingsScreen_disconnectConfirm_dark.png", options)
+    }
+
+    @Test
+    fun settings_disconnectFailure_showsErrorAndDisablesWhileInFlight() {
+        var inFlight by androidx.compose.runtime.mutableStateOf(true)
+        var error by androidx.compose.runtime.mutableStateOf<String?>(null)
+        composeTestRule.setContent {
+            CrumbsTheme(darkTheme = false) {
+                SettingsScreen(
+                    syncStatus = linkedStatus,
+                    onDisconnectClick = {},
+                    disconnecting = inFlight,
+                    disconnectError = error,
+                )
+            }
+        }
+        composeTestRule.onNodeWithTag("settings-disconnect-x").assertIsNotEnabled()
+        inFlight = false
+        error = "Couldn't disconnect X."
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings-disconnect-x").assertIsEnabled()
+        composeTestRule.onNodeWithTag("settings-disconnect-error").assertIsDisplayed()
     }
 }
