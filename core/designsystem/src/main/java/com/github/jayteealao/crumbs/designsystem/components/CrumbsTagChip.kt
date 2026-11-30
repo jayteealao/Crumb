@@ -100,12 +100,12 @@ fun CrumbsFilterChipActive(
         Text(
             text = label.uppercase(),
             style = typography.captionMono,
-            color = colors.accent,
+            color = colors.accentOnInk,
         )
         Text(
             text = "×",
             style = typography.captionMono,
-            color = colors.accent.copy(alpha = 0.6f),
+            color = colors.accentOnInk,
             modifier =
                 Modifier
                     .semantics(mergeDescendants = true) {

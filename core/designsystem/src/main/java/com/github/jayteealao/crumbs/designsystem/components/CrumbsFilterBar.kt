@@ -98,7 +98,7 @@ fun CrumbsFilterBar(
                 Text(
                     text = countLabel,
                     style = typography.captionMono,
-                    color = colors.accent,
+                    color = colors.accentOnInk,
                 )
             }
             VerticalInkLine(stroke.hairline, colors.ink)

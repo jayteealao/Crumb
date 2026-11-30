@@ -66,7 +66,7 @@ fun CrumbsSnackbar(
             Text(
                 text = actionLabel.uppercase(),
                 style = typography.captionMono,
-                color = colors.accent,
+                color = colors.accentOnInk,
                 modifier =
                     Modifier
                         .semantics(mergeDescendants = true) {

@@ -48,7 +48,7 @@ fun CrumbsIndexStrip(
     val typography = LocalCrumbsTypography.current
 
     val indexBg = if (inverted) colors.ink else colors.accent
-    val indexFg = if (inverted) colors.accent else colors.onAccent
+    val indexFg = if (inverted) colors.accentOnInk else colors.onAccent
 
     Row(
         modifier =

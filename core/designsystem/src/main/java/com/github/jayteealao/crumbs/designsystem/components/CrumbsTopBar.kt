@@ -117,7 +117,7 @@ fun CrumbsTopBar(
                     ) {
                         Text(
                             text = "•",
-                            color = colors.accent,
+                            color = colors.accentOnInk,
                             fontSize = 17.sp,
                             style = typography.displayHeadline.copy(fontSize = 17.sp),
                         )

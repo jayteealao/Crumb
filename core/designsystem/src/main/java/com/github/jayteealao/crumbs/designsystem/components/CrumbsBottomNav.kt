@@ -93,7 +93,7 @@ fun CrumbsBottomNav(
                     Text(
                         text = tab.label.uppercase(),
                         style = typography.captionMono,
-                        color = if (isSelected) colors.accent else colors.ink,
+                        color = if (isSelected) colors.accentOnInk else colors.ink,
                     )
                 }
                 if (index < BottomNavTab.entries.size - 1) {
