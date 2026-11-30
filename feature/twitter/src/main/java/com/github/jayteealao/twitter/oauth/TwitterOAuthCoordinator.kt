@@ -20,10 +20,14 @@ import javax.inject.Singleton
 /**
  * Drives the X OAuth 2.1 PKCE handshake from the Android client:
  *   1. generate code_verifier locally,
- *   2. ping `warmUp` to wake the Cloud Function instance,
- *   3. call `mintOAuthState` with `code_verifier` → receives signed state JWT,
- *   4. launch Chrome Custom Tabs at the X authorize URL,
- *   5. consume the deep-link redirect (`crumbs://graphitenerd.xyz/x-oauth-*`).
+ *   2. call `mintOAuthState` with `code_verifier` → receives signed state JWT,
+ *   3. launch Chrome Custom Tabs at the X authorize URL,
+ *   4. consume the deep-link redirect (`crumbs://graphitenerd.xyz/x-oauth-*`).
+ *
+ * No `warmUp` ping: it is a plain HTTPS function (not a callable), so the
+ * callable SDK failed to parse every answer, the awaited call delayed the consent
+ * tab, and it could not warm `oauthCallback` anyway (each Gen 2 function is its
+ * own service).
  *
  * The verifier is *never* placed on the redirect URL — nor inside the `state`
  * (which is signed, not encrypted, and travels on the authorize/callback URLs):
@@ -66,12 +70,6 @@ class TwitterOAuthCoordinator
         suspend fun launchAuthorize(activity: Activity) {
             val verifier = generateCodeVerifier()
             val challenge = sha256Base64Url(verifier)
-
-            // Fire-and-forget warmup — keeps the oauthCallback Cloud Run instance
-            // hot while the user is in the Custom Tab. Errors are swallowed.
-            runCatching {
-                functions.getHttpsCallable("warmUp").call().await()
-            }.onFailure { Timber.w(it, "warmUp ping failed") }
 
             val state =
                 try {

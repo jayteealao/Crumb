@@ -6,7 +6,6 @@ import com.google.android.gms.tasks.Tasks
 import com.google.firebase.functions.FirebaseFunctions
 import com.google.firebase.functions.FirebaseFunctionsException
 import com.google.firebase.functions.HttpsCallableReference
-import com.google.firebase.functions.HttpsCallableResult
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -116,16 +115,11 @@ class TwitterOAuthCoordinatorTest {
                         null,
                     )
 
-            // warmUp succeeds (relaxed); mintOAuthState throws UNAUTHENTICATED.
-            val warmUpCallable = mockk<HttpsCallableReference>(relaxed = true)
+            // mintOAuthState throws UNAUTHENTICATED. No warmUp callable is stubbed: the
+            // coordinator must not call one (a strict mock would throw).
             val mintCallable = mockk<HttpsCallableReference>()
             val functions = mockk<FirebaseFunctions>()
-            every { functions.getHttpsCallable("warmUp") } returns warmUpCallable
             every { functions.getHttpsCallable("mintOAuthState") } returns mintCallable
-            every { warmUpCallable.call() } returns
-                Tasks.forResult(
-                    mockk<HttpsCallableResult>(relaxed = true),
-                )
             every { mintCallable.call(any<Map<String, Any>>()) } returns
                 Tasks.forException(unauthException)
 
