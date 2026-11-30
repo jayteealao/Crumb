@@ -38,7 +38,10 @@ export const enrichTweetLinks = onDocumentCreated(
 
     try {
       const outcome = await runEnrichLinks(db(), uid, tweetId, entities, ogFetch, { log: logger });
-      logger.info("enrich_links_done", { uid, tweetId, outcome });
+      // The per-link outcome is already logged once by runEnrichLinks; this
+      // handler-level line is kept for debugging only, so a first sync of
+      // hundreds of bookmarks does not log two INFO lines per tweet.
+      logger.debug("enrich_links_done", { uid, tweetId, outcome });
     } catch (e) {
       logger.error("enrich_links_failed", { uid, tweetId, error: (e as Error).message, stack: (e as Error).stack });
     }
