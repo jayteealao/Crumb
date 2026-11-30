@@ -15,6 +15,7 @@
 // address is blocked when the redirect target's host is validated.
 
 import * as dns from "node:dns";
+import { logger } from "firebase-functions/v2";
 import ogs from "open-graph-scraper";
 import { matchProvider, discoverOembedLink, fetchOembed } from "./oembed";
 import { resolveViaUnfurl } from "./unfurl-vendor";
@@ -394,9 +395,11 @@ export async function fetchOpenGraph(
             if (image) out.image = image;
             return out;
           }
-        } catch {
+        } catch (err) {
           // Secret Manager unavailable or vendor call failed — fall through to
           // the existing http_4xx outcome (best-effort, never throws to caller).
+          // Logged with the host and error name only: never the URL or a token.
+          logger.warn("og_vendor_fallback_failed", { host: hostOf(url), code: (err as Error)?.name });
         }
       }
       const failOutcome = fetched.outcome === "ok" ? "error" : fetched.outcome;
@@ -516,8 +519,17 @@ export async function fetchOpenGraph(
     if (description) out.description = description;
     if (image) out.image = image;
     return out;
-  } catch {
+  } catch (err) {
+    logger.warn("og_fetch_error", { host: hostOf(url), code: (err as Error)?.name });
     return { outcome: "error" };
+  }
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return "unparseable";
   }
 }
 
