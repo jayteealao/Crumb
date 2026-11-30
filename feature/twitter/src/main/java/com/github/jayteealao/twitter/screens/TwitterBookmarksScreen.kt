@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -17,6 +18,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
@@ -34,6 +36,7 @@ import androidx.paging.compose.itemKey
 import com.github.jayteealao.crumbs.data.openExternalUrl
 import com.github.jayteealao.crumbs.designsystem.components.CrumbsButton
 import com.github.jayteealao.crumbs.designsystem.components.CrumbsImageViewer
+import com.github.jayteealao.crumbs.designsystem.components.CrumbsPullToRefreshIndicator
 import com.github.jayteealao.crumbs.designsystem.components.CrumbsVideoViewer
 import com.github.jayteealao.crumbs.designsystem.components.EmptyState
 import com.github.jayteealao.crumbs.designsystem.components.LoadingCard
@@ -138,9 +141,19 @@ fun TwitterBookmarksScreen(
     // onImageClick (the tapped image's index into that bookmark's imageUrls).
     var imageViewer by remember { mutableStateOf<ImageViewerTarget?>(null) }
 
+    val pullState = rememberPullToRefreshState()
     PullToRefreshBox(
         isRefreshing = uiState.isRefreshing,
         onRefresh = onRefresh,
+        state = pullState,
+        // The design system's square indicator, not Material's rounded disc.
+        indicator = {
+            CrumbsPullToRefreshIndicator(
+                state = pullState,
+                isRefreshing = uiState.isRefreshing,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+        },
         modifier =
             modifier
                 .fillMaxSize()
