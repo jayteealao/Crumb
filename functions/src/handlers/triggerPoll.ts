@@ -7,16 +7,23 @@ import { assertAllowlisted } from "../lib/allowlist";
  *
  * @remarks
  * Configured with a 60 s timeout to accommodate a single-user backfill within
- * Gen 2 callable limits. Soft failure states (debounced, in_progress,
- * rate_limited, refresh_revoked) are returned as structured response objects
- * rather than thrown errors so the client can render them as distinct UI states.
- * Only a missing `request.auth` causes a hard `HttpsError`.
+ * Gen 2 callable limits. Soft failures are returned as structured response
+ * objects rather than thrown errors so the client can render them as distinct
+ * UI states.
  *
  * @param request - Firebase callable request; `request.data` is ignored (no
  *   input payload required). `request.auth` must be present.
- * @returns A `PollResult` object. On success: `{ status: "ok" }`. On soft
- *   failure: `{ status: "debounced" | "in_progress" | "rate_limited" | "refresh_revoked", ... }`.
+ * @returns runPoll's `PollResult`. On success:
+ *   `{ ok: true, itemsAdded, itemsFlaggedPendingDelete }`. On a soft failure:
+ *   `{ ok: false, reason }`, plus `retryAfter` (seconds) when `reason` is
+ *   `"debounced"`. `reason` is one of `PollFailureReason` in lib/poll.ts:
+ *   debounced, in_progress, no_refresh_token, refresh_revoked, refresh_failed,
+ *   token_not_saved, rate_limited, x_payment_required, x_unauthorized,
+ *   x_unavailable, x_request_failed, missing_x_user_id, x_user_lookup_failed,
+ *   poll_failed.
  * @throws {HttpsError} `"unauthenticated"` – when `request.auth` is absent.
+ * @throws {HttpsError} `"permission-denied"` (`not_allowlisted`) – when the
+ *   caller's verified email is not on the allowlist.
  */
 export const triggerPoll = onCall(
   { region: "europe-west2", timeoutSeconds: 60 },

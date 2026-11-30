@@ -28,6 +28,8 @@ const X_TOKEN_ENDPOINT = "https://api.x.com/2/oauth2/token";
  * @returns `{ ok: true }` on success, or `{ ok: false, reason: "invalid" }` when X
  *   rejects the provided token (terminal — no client retry).
  * @throws {HttpsError} `"unauthenticated"` – when `request.auth` is absent.
+ * @throws {HttpsError} `"permission-denied"` (`not_allowlisted`) – when the
+ *   caller's verified email is not on the allowlist.
  * @throws {HttpsError} `"invalid-argument"` – when `request.data.refreshToken` is missing or empty.
  * @throws {HttpsError} `"internal"` – on network failure reaching the X token endpoint.
  */

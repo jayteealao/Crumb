@@ -25,6 +25,8 @@ import { logger } from "firebase-functions/v2";
  *   `request.auth` must be present.
  * @returns `{ ok: true }` on success.
  * @throws {HttpsError} `"unauthenticated"` – when `request.auth` is absent.
+ * @throws {HttpsError} `"permission-denied"` (`not_allowlisted`) – when the
+ *   caller's verified email is not on the allowlist.
  * @throws {HttpsError} `"internal"` – when the Secret Manager delete operation fails.
  */
 export const disconnectX = onCall(async (request) => {

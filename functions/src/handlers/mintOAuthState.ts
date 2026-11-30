@@ -27,6 +27,8 @@ const PKCE_VERIFIER_PATTERN = /^[A-Za-z0-9\-._~]{43,128}$/;
  *   JWT to pass as the OAuth `state` parameter and `expiresAt` is a Unix
  *   timestamp (seconds) indicating token expiry.
  * @throws {HttpsError} `"unauthenticated"` – when `request.auth` is absent.
+ * @throws {HttpsError} `"permission-denied"` (`not_allowlisted`) – when the
+ *   caller's verified email is not on the allowlist.
  * @throws {HttpsError} `"invalid-argument"` – when `code_verifier` is missing
  *   or does not conform to the PKCE unreserved-character alphabet (RFC 7636 §4.1).
  */
