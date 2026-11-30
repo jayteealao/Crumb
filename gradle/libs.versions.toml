@@ -74,6 +74,7 @@ firebase-bom = { module = "com.google.firebase:firebase-bom", version.ref = "fir
 firebase-firestore = { module = "com.google.firebase:firebase-firestore" }
 firebase-auth = { module = "com.google.firebase:firebase-auth" }
 firebase-functions = { module = "com.google.firebase:firebase-functions" }
+firebase-crashlytics = { module = "com.google.firebase:firebase-crashlytics" }
 #browser (Chrome Custom Tabs)
 androidx-browser = { module = "androidx.browser:browser", version.ref = "androidxBrowser" }
 #credentials (Credential Manager + Google Identity)

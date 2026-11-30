@@ -21,6 +21,10 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Crumbs"
         tools:targetApi="31">
+        <!-- On in release, off in debug (manifestPlaceholders in app/build.gradle). -->
+        <meta-data
+            android:name="firebase_crashlytics_collection_enabled"
+            android:value="${crashlyticsEnabled}" />
         <!-- singleTask: the OAuth redirect from the Custom Tab re-enters the EXISTING instance
              via onNewIntent (clearing the tab above it) instead of stacking a second
              MainActivity whose onCreate would dispatch the deep link before any collector. -->

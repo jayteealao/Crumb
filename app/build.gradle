@@ -4,6 +4,7 @@ plugins {
     id 'com.google.devtools.ksp'
     id 'com.google.dagger.hilt.android'
     id 'com.google.gms.google-services'
+    id 'com.google.firebase.crashlytics'
     id 'project-report'
     id 'io.github.takahirom.roborazzi' version '1.60.0'
     id 'org.jmailen.kotlinter'
@@ -87,6 +88,12 @@ android {
             if (System.getenv("SIGNING_STORE_FILE") != null) {
                 signingConfig signingConfigs.release
             }
+            manifestPlaceholders = [crashlyticsEnabled: "true"]
+        }
+        debug {
+            // Debug crashes and logs stay on the device (logcat), out of the
+            // production crash reports.
+            manifestPlaceholders = [crashlyticsEnabled: "false"]
         }
         // Debug keeps the auto-generated debug keystore: it is debuggable and
         // carries the debug-intent surface, so it must never share the release
@@ -200,6 +207,8 @@ dependencies {
     implementation libs.firebase.auth
     implementation libs.firebase.firestore
     implementation libs.firebase.functions
+    // Release builds forward warnings and errors to Crashlytics (CrashReportingTree).
+    implementation libs.firebase.crashlytics
 
 //    chrome custom tabs (for X OAuth Custom Tab launch)
     implementation libs.androidx.browser

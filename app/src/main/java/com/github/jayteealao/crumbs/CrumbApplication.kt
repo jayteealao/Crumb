@@ -31,6 +31,10 @@ class CrumbApplication :
         // logcat) on a release build.
         if (BuildConfig.DEBUG) {
             Timber.plant(Timber.DebugTree())
+        } else {
+            // Release: warnings and errors (sync, sign-in, connect-X, backfill failures)
+            // reach Crashlytics instead of being dropped.
+            Timber.plant(CrashReportingTree())
         }
 
         registerSyncNotificationChannels()
