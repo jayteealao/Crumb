@@ -376,6 +376,9 @@ export async function runPoll(uid: string, opts: PollOptions = {}): Promise<Poll
 
     const collected: Array<{ tweet: TweetData; includes?: IncludesData }> = [];
     const seenIds = new Set<string>();
+    // Stored bookmarks flagged pending_delete that X lists again: the user
+    // re-bookmarked them, so the flag is cleared below.
+    const reappearedIds: string[] = [];
     let nextToken: string | undefined;
     let stop = false;
     let stoppedOnOverlap = false;
@@ -449,6 +452,9 @@ export async function runPoll(uid: string, opts: PollOptions = {}): Promise<Poll
             // breaking here would drop them on every later poll. A reconcile pass
             // keeps walking so every still-bookmarked tweet is seen.
             seenIds.add(tweet.id);
+            if ((existing.data() as Record<string, unknown> | undefined)?.pending_delete === true) {
+              reappearedIds.push(tweet.id);
+            }
             if (!fullScan) {
               stoppedOnOverlap = true;
               stop = true;
@@ -673,6 +679,15 @@ export async function runPoll(uid: string, opts: PollOptions = {}): Promise<Poll
           { tweetId: tweet.id, ...ann },
         );
       }
+    }
+
+    // A flagged bookmark that X lists again was re-bookmarked: clear the flag so
+    // the card stops rendering as pending removal.
+    for (const id of reappearedIds) {
+      enqueue(database.doc(`users/${uid}/tweets/${id}`), {
+        pending_delete: false,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
     }
 
     // Sub-step 4g: pending_delete diff.

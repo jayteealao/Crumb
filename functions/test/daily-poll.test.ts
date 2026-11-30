@@ -180,12 +180,14 @@ describe("runPoll (daily-poll)", () => {
     expect(t2Set!.data.retrievedAt).toBe("<server-ts>");
     expect(t2Set!.data.createdAt).toBe("2026-05-13T12:22:37.000Z");
 
-    // The overlap boundary (T1) is not in `collected`, so no doc is re-written for it —
-    // its server-stamped retrievedAt can never be clobbered by a later poll.
+    // The overlap boundary (T1) is not in `collected`: the only write it gets is the
+    // pending_delete clear (it was flagged and X lists it again), which never
+    // carries retrievedAt, so its server-stamped first-seen time is not clobbered.
     const t1Set = ctx.journal.find(
       (e): e is Extract<JournalEntry, { op: "set" }> => e.op === "set" && e.path === "users/uid1/tweets/T1",
     );
-    expect(t1Set).toBeUndefined();
+    expect(t1Set?.data.retrievedAt).toBeUndefined();
+    expect(t1Set?.data.pending_delete).toBe(false);
   });
 
   it("(c) 429 retry then success: honors x-rate-limit-reset and recovers", async () => {
@@ -534,6 +536,21 @@ describe("runPoll (daily-poll)", () => {
     // poll still stops after this page.
     expect(result).toEqual({ ok: true, itemsAdded: 1, itemsFlaggedPendingDelete: 0 });
     expect(ctx.store.has("users/uid1/tweets/250")).toBe(true);
+  });
+
+  it("(q) a flagged bookmark that X lists again is cleared of pending_delete", async () => {
+    const ctx = setupFake();
+    setLinkedSyncStatus(ctx, "uid1", { latest_tweet_id: "300" });
+    ctx.seed("users/uid1/tweets/300", { id: "300", pending_delete: true });
+    jest
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(tokenResponse())
+      .mockResolvedValueOnce(jsonResponse({ data: [{ id: "300" }], meta: {} }));
+
+    const result = await runPoll("uid1", { reason: "scheduled" });
+
+    expect(result).toEqual({ ok: true, itemsAdded: 0, itemsFlaggedPendingDelete: 0 });
+    expect(ctx.store.get("users/uid1/tweets/300")?.pending_delete).toBe(false);
   });
 
   it("(m) finally-block visibility: daily_poll_finally_failed is logged synchronously when sync_status set throws", async () => {
