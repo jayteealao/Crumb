@@ -348,7 +348,16 @@ fun AllBookmarksRoute(
     // X-unlinked user sees the connect CTA instead of an empty "connected" feed.
     val isSignedIn by sessionViewModel.isSignedIn.collectAsStateWithLifecycle()
     val syncStatus by bookmarksViewModel.syncStatus.collectAsStateWithLifecycle()
-    val twitterLinked = isSignedIn && syncStatus?.linked == true
+    // An unlinked X account with bookmarks already on the device still shows them
+    // (the reconnect banner carries the prompt); only a signed-in account with no
+    // saved X bookmarks gets the connect CTA.
+    val twitterLinked =
+        isSignedIn &&
+            (
+                syncStatus?.linked == true ||
+                    twitterItems.itemCount > 0 ||
+                    twitterItems.loadState.refresh is LoadState.Loading
+            )
     val redditItems = redditViewModel.pagingFlowData().collectAsLazyPagingItems()
     val redditLoggedIn by redditViewModel.isAccessTokenAvailable.collectAsStateWithLifecycle()
 

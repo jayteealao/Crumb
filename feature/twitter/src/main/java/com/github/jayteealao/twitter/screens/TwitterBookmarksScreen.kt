@@ -301,7 +301,15 @@ fun TwitterBookmarksRoute(
     // which is permanently empty post-cutover and would freeze the screen on the
     // "CONNECT TO TWITTER" empty state even after a successful server-side link.
     val syncStatus by bookmarksViewModel.syncStatus.collectAsStateWithLifecycle()
-    val loggedIn = syncStatus?.linked == true
+    val linked = syncStatus?.linked == true
+    // The saved feed stays visible when X is unlinked (access revoked, or the person
+    // disconnected) but bookmarks are on the device: the reconnect banner above the
+    // list carries the prompt. The CONNECT empty state is only for an account with
+    // nothing saved. A first page still loading counts as "has rows" so a cached
+    // corpus never flashes the empty state.
+    val hasSavedRows =
+        pagedBookmarks.itemCount > 0 || pagedBookmarks.loadState.refresh is LoadState.Loading
+    val loggedIn = linked || hasSavedRows
     val tagsMap by bookmarksViewModel.tagsForTweet.collectAsStateWithLifecycle()
     val isRefreshing by bookmarksViewModel.isRefreshing.collectAsStateWithLifecycle()
 
@@ -323,12 +331,12 @@ fun TwitterBookmarksRoute(
     // without the gate every return started a sync poll and showed the refresh
     // indicator over the feed the user just left.
     var refreshedForLogin by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(loggedIn) {
-        if (loggedIn && !refreshedForLogin) {
+    LaunchedEffect(linked) {
+        if (linked && !refreshedForLogin) {
             bookmarksViewModel.refresh()
             refreshedForLogin = true
         }
-        if (!loggedIn) refreshedForLogin = false
+        if (!linked) refreshedForLogin = false
     }
 
     TwitterBookmarksScreen(
