@@ -64,7 +64,7 @@ export const backfillTweetLinks = onCall(
 
     // Per-run vendor cap: one object shared across ALL concurrent workers so the
     // limit is global to this backfill invocation (not per-tweet). 20 calls covers
-    // one pass over the ~100 residual-4xx links within Microlink's free tier.
+    // one pass over the ~100 residual-4xx links within the vendor budget.
     // sdlc-debt: cap is hardcoded; upgrade path = accept `vendorCap` in request data.
     const VENDOR_CAP = 20;
     const vendorCap = { remaining: VENDOR_CAP };

@@ -1,5 +1,4 @@
-// Unit tests for unfurl-vendor.ts — IframelyAdapter (active vendor) and
-// MicrolinkAdapter (reference implementation).
+// Unit tests for unfurl-vendor.ts — IframelyAdapter, the only vendor adapter.
 //
 // All tests use fake fetch responses and injectable DNS lookup (DnsLookupAll).
 // No real network calls; no jest.mock() needed.
@@ -7,7 +6,7 @@
 // IframelyAdapter reads IFRAMELY_BASE_URL from process.env. Tests inject a fake
 // URL in beforeEach and mock fetch + google-auth-library.
 
-import { resolveViaUnfurl, IframelyAdapter, MicrolinkAdapter } from "../src/lib/unfurl-vendor";
+import { resolveViaUnfurl, IframelyAdapter } from "../src/lib/unfurl-vendor";
 import type { DnsLookupAll } from "../src/lib/og";
 
 // ---------------------------------------------------------------------------
@@ -299,50 +298,5 @@ describe("resolveViaUnfurl – delegates to IframelyAdapter", () => {
 
     expect(result).toBeNull();
     expect(fetchSpy).not.toHaveBeenCalled();
-  });
-});
-
-// ---------------------------------------------------------------------------
-// MicrolinkAdapter — baseline (reference implementation still works)
-// ---------------------------------------------------------------------------
-
-/** Build a minimal fake JSON response for the Microlink API. */
-function fakeMicrolinkResponse(data: Record<string, unknown>, status = 200) {
-  return {
-    status,
-    ok: status >= 200 && status < 300,
-    headers: { get: () => "application/json" },
-    json: async () => data,
-  } as unknown as Response;
-}
-
-const RICH_MICROLINK_PAYLOAD = {
-  status: "success",
-  data: {
-    title: "Example Article Title",
-    description: "A description of the article.",
-    image: { url: "https://cdn.example.com/cover.png" },
-  },
-};
-
-describe("MicrolinkAdapter – reference implementation (not wired)", () => {
-  const realFetch = globalThis.fetch;
-  afterEach(() => {
-    globalThis.fetch = realFetch;
-  });
-
-  it("adapter calls fetch when budget is positive (baseline — kept as reference)", async () => {
-    globalThis.fetch = jest.fn(async () => fakeMicrolinkResponse(RICH_MICROLINK_PAYLOAD)) as unknown as typeof globalThis.fetch;
-
-    const adapter = new MicrolinkAdapter();
-    const result = await adapter.resolve(
-      "https://example.com/article",
-      publicLookup,
-      FAR_DEADLINE,
-    );
-
-    expect(result).not.toBeNull();
-    expect(result!.title).toBe("Example Article Title");
-    expect(globalThis.fetch as jest.Mock).toHaveBeenCalled();
   });
 });

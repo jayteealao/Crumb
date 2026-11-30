@@ -19,9 +19,6 @@
 // a private Cloud Run service in the same GCP project. No external quota, no API
 // key secret, no ToS ceiling. The VendorClient interface allows swapping to a
 // different vendor by replacing the adapter class in this file.
-//
-// MicrolinkAdapter is retained as a reference implementation of the VendorClient
-// interface but is no longer wired as the active vendor.
 
 import { GoogleAuth, IdTokenClient } from "google-auth-library";
 import { assertSafeHop, isSafePublicUrl, DnsLookupAll } from "./og";
@@ -167,112 +164,6 @@ export class IframelyAdapter implements VendorClient {
       // Re-validate returned image URL through isSafePublicUrl — defence-in-depth
       // against private/metadata image URLs embedded in the iframely response.
       let image: string | undefined;
-      if (rawImage && isSafePublicUrl(rawImage)) {
-        image = rawImage;
-      }
-
-      if (!title && !image && !description) return null;
-      return { title, image, description };
-    } catch {
-      return null;
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Microlink adapter (reference implementation — not currently wired)
-// ---------------------------------------------------------------------------
-
-const VENDOR_FETCH_TIMEOUT_MS = 8_000;
-const MICROLINK_ENDPOINT = "https://api.microlink.io/";
-
-/**
- * Microlink adapter — reference implementation of VendorClient (not wired).
- * Preserved so a future deployment can restore Microlink with minimal diff.
- * The vendor endpoint is SSRF-validated before the fetch; the returned image
- * URL is validated by isSafePublicUrl before it leaves this function.
- */
-export class MicrolinkAdapter implements VendorClient {
-  async resolve(
-    url: string,
-    lookup: DnsLookupAll,
-    deadline: number,
-    _apiKey?: string,
-  ): Promise<VendorResult | null> {
-    // Budget guard — refuse immediately if no time remains
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) return null;
-
-    // Build the vendor endpoint URL with the target URL as a query parameter.
-    // The user URL must be encoded so it does not interfere with Microlink's
-    // own query-string parsing.
-    let endpointUrl: URL;
-    try {
-      endpointUrl = new URL(MICROLINK_ENDPOINT);
-      endpointUrl.searchParams.set("url", url);
-    } catch {
-      return null;
-    }
-
-    // SSRF-validate the vendor endpoint hostname before any network call.
-    // The user URL travels only in the query parameter — the vendor fetches it.
-    try {
-      await assertSafeHop(endpointUrl, lookup, deadline);
-    } catch {
-      return null;
-    }
-
-    // Clamp per-fetch timeout to remaining budget (never exceed VENDOR_FETCH_TIMEOUT_MS)
-    const timeout = Math.min(VENDOR_FETCH_TIMEOUT_MS, deadline - Date.now());
-    if (timeout <= 0) return null;
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeout);
-    try {
-      // redirect:"error" rejects any 3xx from the vendor API endpoint — the fixed
-      // Microlink endpoint (api.microlink.io) should answer directly; a redirect to a
-      // different host would bypass the DNS SSRF gate run on endpointUrl above.
-      const resp = await fetch(endpointUrl.href, {
-        headers: {
-          accept: "application/json",
-        },
-        redirect: "error",
-        signal: controller.signal,
-      });
-      if (!resp.ok) return null;
-
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      let json: any;
-      try {
-        json = await resp.json();
-      } catch {
-        return null;
-      }
-
-      // Microlink response shape: { status: "success", data: { title, image: { url }, description } }
-      if (!json || json.status !== "success" || !json.data) return null;
-      const data = json.data as Record<string, unknown>;
-
-      const title =
-        typeof data["title"] === "string" && (data["title"] as string).trim()
-          ? (data["title"] as string).trim()
-          : undefined;
-      const description =
-        typeof data["description"] === "string" && (data["description"] as string).trim()
-          ? (data["description"] as string).trim()
-          : undefined;
-
-      // Extract image URL from data.image.url or data.screenshot.url as fallback.
-      // Re-validate through isSafePublicUrl before returning — defence-in-depth
-      // against private/metadata image URLs embedded in the vendor response.
-      let image: string | undefined;
-      const imgObj = data["image"] as Record<string, unknown> | null | undefined;
-      const screenshotObj = data["screenshot"] as Record<string, unknown> | null | undefined;
-      const rawImage =
-        (typeof imgObj?.["url"] === "string" ? (imgObj["url"] as string).trim() : "") ||
-        (typeof screenshotObj?.["url"] === "string" ? (screenshotObj["url"] as string).trim() : "");
       if (rawImage && isSafePublicUrl(rawImage)) {
         image = rawImage;
       }
