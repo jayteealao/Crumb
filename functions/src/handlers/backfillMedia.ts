@@ -92,6 +92,25 @@ export const backfillTweetMedia = onCall(
       // tweet does one junction query + at most one batch commit, so ~200 tweets
       // complete well within the 540 s budget.
       const CONCURRENCY = 10;
+
+      // Read the page's junction docs in `tweetId in [...]` chunks of 30 (the
+      // Firestore `in` limit) instead of one query per tweet.
+      const junctionsByTweet = new Map<string, QueryDocumentSnapshot[]>();
+      const pageIds = snap.docs.map((d) => d.id);
+      try {
+        for (let i = 0; i < pageIds.length; i += 30) {
+          const js = await includesCol.where("tweetId", "in", pageIds.slice(i, i + 30)).get();
+          for (const j of js.docs) {
+            const tid = (j.data() as { tweetId?: string }).tweetId ?? "";
+            const list = junctionsByTweet.get(tid) ?? [];
+            list.push(j);
+            junctionsByTweet.set(tid, list);
+          }
+        }
+      } catch (e) {
+        logger.warn("backfill_media_page_failed", { uid, scanned, error: (e as Error).message });
+        break;
+      }
       let idx = 0;
       async function worker(): Promise<void> {
         while (idx < snap.docs.length) {
@@ -113,13 +132,10 @@ export const backfillTweetMedia = onCall(
             // (kind == "user", "referenced_tweet", etc.) whose ids don't start with
             // the media prefix are explicitly skipped so they're never touched.
             //
-            // Note: the composite index on (tweetId, kind) is added in
-            // firestore.indexes.json; here we query by tweetId only (single-field
-            // index, no composite needed) so legacy kind-less docs surface too.
+            // The page's junctions were read by tweetId only (single-field index,
+            // no composite needed) so legacy kind-less docs surface too.
             const mediaPrefix = `${doc.id}_media_`;
-            const existing = await includesCol
-              .where("tweetId", "==", doc.id)
-              .get();
+            const existing = { docs: junctionsByTweet.get(doc.id) ?? [] };
 
             const present = new Set<string>();
             let batch = database.batch();
