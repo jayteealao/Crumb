@@ -7,8 +7,11 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -57,12 +60,17 @@ fun CrumbsTagChip(
             modifier
                 .semantics(mergeDescendants = true) {
                     contentDescription = "Tag: $label"
-                }.clickable(
+                }
+                // A 32dp-tall target: a full 48dp would double the height of every
+                // card's tag row, and 32dp clears the 24dp minimum with room.
+                .heightIn(min = 32.dp)
+                .clickable(
                     interactionSource = interactionSource,
                     indication = null,
                     role = Role.Button,
                 ) { onClick() }
                 .testTag("tag-chip-$label"),
+        contentAlignment = Alignment.CenterStart,
     ) {
         Text(
             text = "#$label",
@@ -110,11 +118,15 @@ fun CrumbsFilterChipActive(
                 Modifier
                     .semantics(mergeDescendants = true) {
                         contentDescription = "Remove $label filter"
-                    }.clickable(
+                    }
+                    // 48dp target around the one-glyph dismiss.
+                    .minimumInteractiveComponentSize()
+                    .clickable(
                         interactionSource = interactionSource,
                         indication = null,
                         role = Role.Button,
                     ) { onDismiss() }
+                    .wrapContentSize(Alignment.Center)
                     .testTag("filter-chip-dismiss-$label"),
         )
     }
@@ -134,12 +146,14 @@ fun CrumbsAddTagChip(
             modifier
                 .semantics(mergeDescendants = true) {
                     contentDescription = "Add tag"
-                }.clickable(
+                }.minimumInteractiveComponentSize()
+                .clickable(
                     interactionSource = interactionSource,
                     indication = null,
                     role = Role.Button,
                 ) { onClick() }
                 .testTag("add-tag-chip"),
+        contentAlignment = Alignment.CenterStart,
     ) {
         Text(
             text = "+ ADD TAG",

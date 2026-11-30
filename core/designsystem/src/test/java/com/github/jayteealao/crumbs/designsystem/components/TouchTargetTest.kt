@@ -37,4 +37,20 @@ class TouchTargetTest {
         }
         assertTarget("snackbar-action")
     }
+
+    @Test
+    fun filterChipDismiss_andAddTagChip_are48dp_tagChipIs32dpTall() {
+        composeTestRule.setContent {
+            CrumbsTheme {
+                androidx.compose.foundation.layout.Column {
+                    CrumbsFilterChipActive(label = "read", onDismiss = {})
+                    CrumbsAddTagChip(onClick = {})
+                    CrumbsTagChip(label = "read", onClick = {})
+                }
+            }
+        }
+        assertTarget("filter-chip-dismiss-read")
+        assertTarget("add-tag-chip")
+        composeTestRule.onNodeWithTag("tag-chip-read", useUnmergedTree = true).assertHeightIsAtLeast(32.dp)
+    }
 }
