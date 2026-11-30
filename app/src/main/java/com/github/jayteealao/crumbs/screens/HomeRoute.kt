@@ -212,6 +212,12 @@ fun HomeRoute(
     LaunchedEffect(isSignedIn) {
         if (isSignedIn) bookmarksViewModel.checkAndReconcile()
     }
+    // The Twitter feed gate (sync_status.linked) is otherwise read only at ViewModel creation
+    // and on ON_START. A first sign-in completes inside the same activity start (the account
+    // sheet and the notification prompt only pause the activity), so both reads ran with no
+    // user and the feed stayed on the CONNECT empty state over a fully synced corpus until the
+    // app was backgrounded. Re-read it whenever a Firebase session appears.
+    RefreshSyncStatusOnSignIn(isSignedIn = isSignedIn, refresh = bookmarksViewModel::refreshSyncStatus)
 
     LaunchedEffect(redditAccess) {
         if (redditAccess) {
@@ -542,4 +548,18 @@ private fun maybeRequestPostNotifications(
     if (prefs.getBoolean(KEY_POST_NOTIFICATIONS_ASKED, false)) return
     prefs.edit().putBoolean(KEY_POST_NOTIFICATIONS_ASKED, true).apply()
     launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+}
+
+/**
+ * Calls [refresh] each time [isSignedIn] becomes true, including on first composition with a
+ * session already present. Used to re-read the Twitter feed gate once a Firebase user exists.
+ */
+@Composable
+internal fun RefreshSyncStatusOnSignIn(
+    isSignedIn: Boolean,
+    refresh: () -> Unit,
+) {
+    LaunchedEffect(isSignedIn) {
+        if (isSignedIn) refresh()
+    }
 }
