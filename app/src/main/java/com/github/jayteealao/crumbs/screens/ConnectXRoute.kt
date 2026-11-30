@@ -3,6 +3,7 @@ package com.github.jayteealao.crumbs.screens
 import android.app.Activity
 import android.widget.Toast
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -10,7 +11,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModel
 import androidx.navigation.NavHostController
 import com.github.jayteealao.crumbs.Screens
@@ -18,6 +22,7 @@ import com.github.jayteealao.twitter.oauth.OAuthResult
 import com.github.jayteealao.twitter.oauth.TwitterOAuthCoordinator
 import com.github.jayteealao.twitter.screens.BookmarksViewModel
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import timber.log.Timber
 import javax.inject.Inject
@@ -61,6 +66,39 @@ fun ConnectXRoute(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     var connecting by remember { mutableStateOf(false) }
+
+    // Closing the consent tab (or pressing Back in it) brings the app back with no
+    // result, which left the button stuck on CONNECTING. When the app returns from
+    // the tab still waiting, give a late redirect a moment to arrive, then re-enable
+    // the button.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        var leftForConsent = false
+        val observer =
+            LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_STOP -> {
+                        if (connecting) leftForConsent = true
+                    }
+
+                    Lifecycle.Event.ON_RESUME -> {
+                        if (connecting && leftForConsent) {
+                            leftForConsent = false
+                            coroutineScope.launch {
+                                delay(CONSENT_RETURN_GRACE_MS)
+                                connecting = false
+                            }
+                        }
+                    }
+
+                    else -> {
+                        Unit
+                    }
+                }
+            }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     // Observe coordinator results; navigate forward on success.
     LaunchedEffect(twitterOAuthCoordinator) {
@@ -112,3 +150,6 @@ fun ConnectXRoute(
         },
     )
 }
+
+/** How long a return from the consent tab waits for a late redirect before re-enabling CONNECT. */
+private const val CONSENT_RETURN_GRACE_MS = 1_500L
