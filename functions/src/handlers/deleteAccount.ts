@@ -5,6 +5,24 @@ import type {
   QueryDocumentSnapshot,
 } from "firebase-admin/firestore";
 
+
+/** How long the erasure holds the poll lease: longer than any single poll. */
+const ERASURE_LEASE_MS = 15 * 60_000;
+
+const BATCH_SIZE = 499; // Firestore batch limit is 500 ops; stay one below.
+const PAGE_SIZE = 499;
+
+// All sub-collection names that live under `users/{uid}/`.
+const USER_SUBCOLLECTIONS = [
+  "tweets",
+  "metrics",
+  "twitter_users",
+  "includes",
+  "media",
+  "sync_status",
+  "textAnnotations",
+] as const;
+
 /**
  * Erases all data held for the authenticated caller and deletes their Firebase
  * Auth account. Satisfies GDPR Art. 17 / CCPA § 1798.105 "right to erasure".
@@ -29,24 +47,6 @@ import type {
  * @throws {HttpsError} `"unauthenticated"` – when `request.auth` is absent.
  * @throws {HttpsError} `"internal"` – when any server-side step fails.
  */
-
-/** How long the erasure holds the poll lease: longer than any single poll. */
-const ERASURE_LEASE_MS = 15 * 60_000;
-
-const BATCH_SIZE = 499; // Firestore batch limit is 500 ops; stay one below.
-const PAGE_SIZE = 499;
-
-// All sub-collection names that live under `users/{uid}/`.
-const USER_SUBCOLLECTIONS = [
-  "tweets",
-  "metrics",
-  "twitter_users",
-  "includes",
-  "media",
-  "sync_status",
-  "textAnnotations",
-] as const;
-
 export const deleteAccount = onCall(
   { region: "europe-west2", timeoutSeconds: 540, memory: "512MiB" },
   async (request) => {

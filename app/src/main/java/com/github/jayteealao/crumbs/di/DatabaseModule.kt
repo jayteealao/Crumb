@@ -70,8 +70,8 @@ class DatabaseModule {
  *   The FTS 'rebuild' command re-tokenizes every row in the parent table synchronously inside
  *   the migration transaction, holding the SQLite write lock for O(N) time. On large corpora
  *   (10 000+ bookmarks) this can block for seconds and risks a busy-timeout. Moving it to
- *   onOpen lets it run outside any migration transaction and on a background thread that is
- *   not time-bounded by SQLite.
+ *   onOpen lets it run outside any migration transaction. It runs synchronously on whichever
+ *   thread first opens the database (Room opens it off the main thread).
  *
  * Guard logic — a persisted one-shot flag, NOT a row-count comparison:
  *   `tweet_fts` / `reddit_fts` are EXTERNAL-CONTENT FTS4 tables (`content=…`). A non-MATCH

@@ -7,8 +7,8 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  * AppDatabase migrations live in this file rather than embedded in
  * `DatabaseModule.kt` so the DI module stays focused on Hilt wiring. Add the
  * next migration here in ordered declaration form, then include it in
- * [ALL_MIGRATIONS] below. [MigrationTest] covers each one in
- * `androidTest`.
+ * [ALL_MIGRATIONS] below. [MigrationTest] covers each one as a Robolectric
+ * unit test in `app/src/test`.
  */
 
 val MIGRATION_2_3: Migration =
@@ -258,8 +258,9 @@ val MIGRATION_10_11: Migration =
             // NOTE: FTS 'rebuild' intentionally omitted here. Re-tokenizing all rows inside
             // the migration transaction would hold the SQLite write lock for O(N) on large
             // corpora and risk a busy-timeout. The rebuild is deferred to
-            // DatabaseModule's RoomDatabase.Callback#onOpen, which runs it once after the
-            // database is first opened on this device version, guarded by an emptiness check.
+            // DatabaseModule's FtsRebuildCallback#onOpen, which runs it once per install
+            // generation (a SharedPreferences flag), synchronously on the thread that first
+            // opens the database.
 
             // reddit_fts — `title` + `selftext` columns from reddit_posts
             db.execSQL(
