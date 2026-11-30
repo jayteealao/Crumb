@@ -48,6 +48,10 @@ export const dailyPoll = onSchedule(
     // of the linked-user list — the same users, every run — inside the 540 s budget.
     // Per-user leases in runPoll already serialise work per uid; the bound keeps the
     // shared X quota and the instance's sockets from being saturated.
+    // The morning run walks each user's whole bookmark list once a day so a
+    // bookmark removed on X is flagged pending_delete; the evening run stays
+    // incremental to keep X reads low.
+    const reconcile = new Date(event.scheduleTime ?? Date.now()).getUTCHours() < 12;
     const uids = linkedSnap.docs
       .map((doc) => doc.ref.parent.parent?.id)
       .filter((uid): uid is string => Boolean(uid));
@@ -56,7 +60,7 @@ export const dailyPoll = onSchedule(
       while (next < uids.length) {
         const uid = uids[next++];
         try {
-          const result = await runPoll(uid, { reason: "scheduled" });
+          const result = await runPoll(uid, { reason: "scheduled", reconcile });
           logger.info("daily_poll_user_completed", { uid, result });
         } catch (e) {
           logger.error("daily_poll_user_failed", { uid, code: (e as Error).message });

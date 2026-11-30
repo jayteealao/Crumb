@@ -43,6 +43,10 @@ const MAX_BACKOFF_WAIT_MS = 60_000;
 // default headers/body timeouts, holding the worker (and starving the sequential
 // dailyPoll tail) for minutes while the 30 s poll lease has long expired.
 const REQUEST_TIMEOUT_MS = 20_000;
+// The X bookmarks endpoint only returns the most recent 800 bookmarks. A stored
+// bookmark missing from a list that reached this cap may simply have aged out of
+// the window, so removal is only provable when X returned fewer than this many.
+const BOOKMARK_WINDOW_CAP = 800;
 
 export type PollFailureReason =
   | "refresh_revoked"
@@ -60,6 +64,15 @@ export type PollResult =
 
 export interface PollOptions {
   reason?: "scheduled" | "trigger";
+  /**
+   * Page the whole bookmark list instead of stopping at the first stored tweet,
+   * so bookmarks removed on X can be flagged `pending_delete`. An incremental
+   * poll stops at the first stored tweet and therefore never sees a removal.
+   * The pass only runs when the stored corpus fits inside the X window (see
+   * BOOKMARK_WINDOW_CAP); above it no removal can be proven, so the poll stays
+   * incremental and spends no extra X reads.
+   */
+  reconcile?: boolean;
 }
 
 interface TweetData {
@@ -126,14 +139,6 @@ function isAtOrBelowBoundary(id: string, boundary: string): boolean {
   }
 }
 
-function isStrictlyAboveBoundary(id: string, boundary: string): boolean {
-  try {
-    return BigInt(id) > BigInt(boundary);
-  } catch {
-    return false;
-  }
-}
-
 
 // `onBeforeWait` runs before every backoff sleep so the caller can keep its poll lease
 // alive across a wait that may exceed the lease TTL (a 429 reset can be ~60 s).
@@ -192,6 +197,34 @@ async function fetchWithBackoff(
     await new Promise((r) => setTimeout(r, capped));
   }
   return null;
+}
+
+interface StoredScan {
+  /** Stored bookmark ids (quoted-tweet bodies excluded). */
+  existingIds: Set<string>;
+  /** Stored bookmark ids the user already confirmed deleted. */
+  deletedSet: Set<string>;
+  /** Stored bookmarks that are neither quoted bodies nor deleted. */
+  liveCount: number;
+}
+
+// One projected read of the stored corpus. Quoted-tweet body docs are stored
+// referenced=true and are NOT the user's bookmarks, so X never echoes them; they
+// are left out so the diff never flags a quoted body pending_delete.
+async function scanStoredBookmarks(database: Firestore, uid: string): Promise<StoredScan> {
+  const snap = await database
+    .collection(`users/${uid}/tweets`)
+    .select("referenced", "deleted")
+    .get();
+  const existingIds = new Set<string>();
+  const deletedSet = new Set<string>();
+  for (const d of snap.docs) {
+    const data = (d.data() as Record<string, unknown>) ?? {};
+    if (data.referenced === true) continue;
+    existingIds.add(d.id);
+    if (data.deleted === true) deletedSet.add(d.id);
+  }
+  return { existingIds, deletedSet, liveCount: existingIds.size - deletedSet.size };
 }
 
 async function releaseLeaseWithError(
@@ -327,6 +360,15 @@ export async function runPoll(uid: string, opts: PollOptions = {}): Promise<Poll
     // stop-on-overlap to mis-fire and the function to silently drop work.
     const latestIdInDb: string | undefined = currentStatus.latest_tweet_id;
 
+    // A reconcile pass reads the stored corpus first so it can tell whether the
+    // whole list fits under the X window; only then is a full walk worth its reads.
+    let storedScan: StoredScan | undefined;
+    let fullScan = false;
+    if (opts.reconcile) {
+      storedScan = await scanStoredBookmarks(database, uid);
+      fullScan = storedScan.liveCount < BOOKMARK_WINDOW_CAP;
+    }
+
     const collected: Array<{ tweet: TweetData; includes?: IncludesData }> = [];
     const seenIds = new Set<string>();
     let nextToken: string | undefined;
@@ -396,8 +438,10 @@ export async function runPoll(uid: string, opts: PollOptions = {}): Promise<Poll
           const existing = await existingRef.get();
           if (existing.exists && (existing.data() as Record<string, unknown> | undefined)?.referenced !== true) {
             // Genuinely already stored as a BOOKMARK → real overlap. Record as seen
-            // but do not re-write; anything strictly below was not paged this poll.
+            // but do not re-write. An incremental poll stops here; a reconcile pass
+            // keeps walking so every still-bookmarked tweet is seen.
             seenIds.add(tweet.id);
+            if (fullScan) continue;
             stoppedOnOverlap = true;
             stop = true;
             break;
@@ -425,22 +469,7 @@ export async function runPoll(uid: string, opts: PollOptions = {}): Promise<Poll
     // here removes the second read pass the pending_delete diff used to make. A full
     // keyset/incremental redesign (storing known ids in a summary doc) would eliminate
     // the O(n) scan entirely; that larger redesign remains as future work.
-    const existingIdsSnap = await database
-      .collection(`users/${uid}/tweets`)
-      .select("referenced", "deleted")
-      .get();
-    // Quoted-tweet body docs are stored referenced=true and are NOT the user's
-    // bookmarks, so they are never echoed in this poll's response (never in seenIds).
-    // Excluding them here keeps the diff from flagging every quoted body
-    // pending_delete on every poll.
-    const existingIds = new Set<string>();
-    const deletedSet = new Set<string>();
-    for (const d of existingIdsSnap.docs) {
-      const data = (d.data() as Record<string, unknown>) ?? {};
-      if (data.referenced === true) continue;
-      existingIds.add(d.id);
-      if (data.deleted === true) deletedSet.add(d.id);
-    }
+    const { existingIds, deletedSet } = storedScan ?? (await scanStoredBookmarks(database, uid));
     // Ids collected THIS poll as real bookmarks — a quoted body for one of these must
     // not be enqueued (path dedup keeps whichever write came first, and a quoted body
     // processed before its own collected entry would otherwise win).
@@ -640,14 +669,11 @@ export async function runPoll(uid: string, opts: PollOptions = {}): Promise<Poll
     // Sub-step 4g: pending_delete diff.
     //
     // Semantics: a stored tweet is "still present" if X echoed it in this poll's
-    // response stream (either collected as new OR encountered as the stop-on-overlap
-    // boundary). When stop-on-overlap fires, anything stored BELOW the boundary
-    // (older snowflake id) was not examined this poll — its presence is unknown
-    // and we MUST NOT flag it. Only tweets strictly above the boundary that are
-    // both stored and unseen this poll get the pending_delete flag.
-    //
-    // When pagination completes naturally (no overlap), the response stream
-    // covers everything X has → unseen stored ids are safely flaggable.
+    // response stream (collected as new, or met as a stored tweet). When
+    // stop-on-overlap fires, nothing below the first stored tweet was examined, so
+    // no stored tweet can be flagged. When pagination completes naturally (no
+    // overlap, as in a reconcile pass) and the list is under the X window, the
+    // response covers everything X has → unseen stored ids are safely flaggable.
     //
     // The pre-write snapshot (`existingIds` / `deletedSet`) was read above, before
     // the write loop, for exactly this reason.
@@ -661,17 +687,15 @@ export async function runPoll(uid: string, opts: PollOptions = {}): Promise<Poll
       }
       await batch.commit();
     }
+    // Removal is provable only when this poll saw the WHOLE list X holds: it did
+    // not stop on overlap (an incremental poll never pages past the first stored
+    // tweet, so everything below it is unknown) and X returned fewer bookmarks than
+    // its 800 window (a capped list drops old bookmarks that are still saved).
     const missingNow: string[] = [];
-    for (const id of existingIds) {
-      if (seenIds.has(id)) continue;
-      if (stoppedOnOverlap) {
-        // Only flag if strictly above the overlap boundary. BigInt compare
-        // for the same reason as the overlap check above.
-        if (latestIdInDb && isStrictlyAboveBoundary(id, latestIdInDb)) {
-          missingNow.push(id);
-        }
-      } else {
-        missingNow.push(id);
+    const sawWholeList = !stoppedOnOverlap && seenIds.size < BOOKMARK_WINDOW_CAP;
+    if (sawWholeList) {
+      for (const id of existingIds) {
+        if (!seenIds.has(id)) missingNow.push(id);
       }
     }
 

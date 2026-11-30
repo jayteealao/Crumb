@@ -442,6 +442,60 @@ describe("runPoll (daily-poll)", () => {
     expect(deletedSetEvents).toHaveLength(0);
   });
 
+  it("(n) reconcile pass walks past stored tweets and flags a bookmark removed on X", async () => {
+    const ctx = setupFake();
+    setLinkedSyncStatus(ctx, "uid1", { latest_tweet_id: "300" });
+    ctx.seed("users/uid1/tweets/300", { id: "300" });
+    ctx.seed("users/uid1/tweets/200", { id: "200" }); // removed on X
+    ctx.seed("users/uid1/tweets/100", { id: "100" });
+    jest
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(tokenResponse())
+      .mockResolvedValueOnce(
+        jsonResponse({ data: [{ id: "400" }, { id: "300" }, { id: "100" }], meta: {} }),
+      );
+
+    const result = await runPoll("uid1", { reason: "scheduled", reconcile: true });
+
+    expect(result).toEqual({ ok: true, itemsAdded: 1, itemsFlaggedPendingDelete: 1 });
+    const flagged = ctx.journal.filter(
+      (e): e is Extract<JournalEntry, { op: "set" }> =>
+        e.op === "set" && e.data.pending_delete === true,
+    );
+    expect(flagged.map((e) => e.path)).toEqual(["users/uid1/tweets/200"]);
+  });
+
+  it("(n2) an incremental poll that stops on overlap flags nothing", async () => {
+    const ctx = setupFake();
+    setLinkedSyncStatus(ctx, "uid1", { latest_tweet_id: "300" });
+    ctx.seed("users/uid1/tweets/300", { id: "300" });
+    ctx.seed("users/uid1/tweets/200", { id: "200" });
+    jest
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(tokenResponse())
+      .mockResolvedValueOnce(jsonResponse({ data: [{ id: "400" }, { id: "300" }], meta: {} }));
+
+    const result = await runPoll("uid1", { reason: "scheduled" });
+
+    expect(result).toEqual({ ok: true, itemsAdded: 1, itemsFlaggedPendingDelete: 0 });
+  });
+
+  it("(n3) a list that reached the X window flags nothing: old bookmarks may have aged out", async () => {
+    const ctx = setupFake();
+    setLinkedSyncStatus(ctx, "uid1");
+    ctx.seed("users/uid1/tweets/1", { id: "1" });
+    const page = Array.from({ length: 800 }, (_, i) => ({ id: String(10_000 + i) }));
+    jest
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(tokenResponse())
+      .mockResolvedValueOnce(jsonResponse({ data: page, meta: {} }));
+
+    const result = await runPoll("uid1", { reason: "scheduled" });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.itemsFlaggedPendingDelete).toBe(0);
+  });
+
   it("(m) finally-block visibility: daily_poll_finally_failed is logged synchronously when sync_status set throws", async () => {
     // Inject a throw on the SUCCESS-path sync_status write (predicate matches
     // only the patch with lastPolledAt, leaving the lease-tx write intact).
