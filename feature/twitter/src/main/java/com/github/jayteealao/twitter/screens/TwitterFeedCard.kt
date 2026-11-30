@@ -8,6 +8,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import com.github.jayteealao.crumbs.designsystem.components.CrumbsBookmarkCard
+import com.github.jayteealao.crumbs.designsystem.theme.LocalCrumbsSpacing
 import com.github.jayteealao.crumbs.models.Bookmark
 import com.github.jayteealao.crumbs.models.ContentType
 
@@ -108,6 +109,6 @@ fun TwitterFeedCard(
         videoPlayer = cardPlayer,
         onVideoPlay = { onVideoPlay(bookmark) },
         onVideoExpand = { onVideoExpand(bookmark) },
-        modifier = modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+        modifier = modifier.padding(horizontal = LocalCrumbsSpacing.current.lg, vertical = 6.dp),
     )
 }

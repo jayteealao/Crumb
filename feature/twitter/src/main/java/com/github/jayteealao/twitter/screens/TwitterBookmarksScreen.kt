@@ -41,6 +41,7 @@ import com.github.jayteealao.crumbs.designsystem.components.CrumbsVideoViewer
 import com.github.jayteealao.crumbs.designsystem.components.EmptyState
 import com.github.jayteealao.crumbs.designsystem.components.LoadingCard
 import com.github.jayteealao.crumbs.designsystem.theme.CrumbsTheme
+import com.github.jayteealao.crumbs.designsystem.theme.LocalCrumbsSpacing
 import com.github.jayteealao.crumbs.models.Bookmark
 import com.github.jayteealao.twitter.models.TweetData
 import com.github.jayteealao.twitter.data.toBookmark as toBookmarkImpl
@@ -140,6 +141,7 @@ fun TwitterBookmarksScreen(
     // Full-screen image viewer state — non-null while open. Set from a card's
     // onImageClick (the tapped image's index into that bookmark's imageUrls).
     var imageViewer by remember { mutableStateOf<ImageViewerTarget?>(null) }
+    val spacing = LocalCrumbsSpacing.current
 
     val pullState = rememberPullToRefreshState()
     PullToRefreshBox(
@@ -172,7 +174,7 @@ fun TwitterBookmarksScreen(
                     items(5) {
                         LoadingCard(
                             hasImage = it % 2 == 0,
-                            modifier = Modifier.padding(horizontal = 16.dp),
+                            modifier = Modifier.padding(horizontal = spacing.lg),
                         )
                     }
                 }
@@ -181,8 +183,10 @@ fun TwitterBookmarksScreen(
                     item {
                         EmptyState(
                             title = "ERROR LOADING CRUMBS",
-                            message = "SOMETHING WENT WRONG. PULL TO REFRESH.",
-                            modifier = Modifier.padding(16.dp),
+                            message = "Your saved bookmarks couldn't be loaded. Try again.",
+                            actionText = "RETRY",
+                            onActionClick = { pagedBookmarks?.retry() },
+                            modifier = Modifier.padding(spacing.lg),
                         )
                     }
                 }
@@ -230,7 +234,7 @@ fun TwitterBookmarksScreen(
                         item {
                             LoadingCard(
                                 hasImage = false,
-                                modifier = Modifier.padding(horizontal = 16.dp),
+                                modifier = Modifier.padding(horizontal = spacing.lg),
                             )
                         }
                     }
@@ -246,7 +250,7 @@ fun TwitterBookmarksScreen(
                         EmptyState(
                             title = "NO CRUMBS YET",
                             message = "Start saving tweets to see them here.",
-                            modifier = Modifier.padding(16.dp),
+                            modifier = Modifier.padding(spacing.lg),
                         )
                     }
                 }
