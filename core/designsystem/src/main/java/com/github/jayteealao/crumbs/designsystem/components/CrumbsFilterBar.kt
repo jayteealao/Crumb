@@ -141,7 +141,7 @@ fun CrumbsFilterBar(
                 Text(
                     text = sortLabel,
                     style = typography.captionMono,
-                    color = if (sortAccent) colors.accent else colors.onSurfaceVariant,
+                    color = if (sortAccent) colors.accentText else colors.onSurfaceVariant,
                 )
             }
         }

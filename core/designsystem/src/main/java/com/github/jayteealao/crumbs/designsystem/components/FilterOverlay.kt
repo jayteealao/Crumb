@@ -104,7 +104,7 @@ fun FilterOverlay(
                 Text(
                     text = "APPLY",
                     style = typography.captionMono,
-                    color = colors.accent,
+                    color = colors.accentText,
                 )
             }
         },

@@ -88,7 +88,7 @@ fun CrumbsBanner(
                 Text(
                     text = ctaLabel.uppercase(),
                     style = typography.captionMono,
-                    color = colors.accent,
+                    color = colors.accentText,
                     modifier =
                         Modifier
                             .semantics(mergeDescendants = true) {

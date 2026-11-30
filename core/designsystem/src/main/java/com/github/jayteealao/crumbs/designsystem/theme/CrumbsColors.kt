@@ -12,6 +12,9 @@ data class CrumbsColors(
     val ink: Color,
     val onSurfaceVariant: Color,
     val accent: Color,
+    // Accent-coloured TEXT on paper/surface. The raw accent is a fill colour: as
+    // small text on the light paper it is about 3:1, under the 4.5:1 minimum.
+    val accentText: Color,
     val onAccent: Color,
     val error: Color,
     val success: Color,
@@ -25,6 +28,7 @@ val LightColors =
         ink = Color(0xFF0A0A0A),
         onSurfaceVariant = Color(0xFF535353),
         accent = Color(0xFFFF5A1F),
+        accentText = Color(0xFFB33A0C), // 5.9:1 on surface, 5.1:1 on background
         onAccent = Color(0xFF0A0A0A),
         error = Color(0xFFA40000),
         success = Color(0xFF206040),
@@ -37,6 +41,7 @@ val DarkColors =
         surface = Color(0xFF161616),
         ink = Color(0xFFFFFFFF),
         onSurfaceVariant = Color(0xFF9A9A9A),
+        accentText = Color(0xFFFF5A1F), // the accent itself passes on the dark grounds (5.8:1+)
         error = Color(0xFFFF6B6B),
         offsetShadow = Color(0xFFFFFFFF),
     )

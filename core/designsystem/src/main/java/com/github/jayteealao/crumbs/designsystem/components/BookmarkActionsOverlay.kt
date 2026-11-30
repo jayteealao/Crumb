@@ -197,7 +197,7 @@ fun BookmarkActionsOverlay(
                     Text(
                         text = "+ add tag…",
                         style = typography.captionMono,
-                        color = colors.accent,
+                        color = colors.accentText,
                         modifier =
                             Modifier
                                 .clickable { tagEditorVisible = true }

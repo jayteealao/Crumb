@@ -106,7 +106,7 @@ private fun OnboardingPageContent(
         Text(
             text = page.kicker,
             style = typography.captionMono,
-            color = colors.accent,
+            color = colors.accentText,
         )
         Spacer(modifier = Modifier.height(spacing.lg))
         Text(

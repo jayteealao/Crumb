@@ -473,7 +473,7 @@ private fun BookmarkCardLinkPreview(
                     Text(
                         text = displayUrl.uppercase(),
                         style = typography.metaMono,
-                        color = colors.accent,
+                        color = colors.accentText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -538,7 +538,7 @@ private fun BookmarkCardQuotedTweet(
                 Text(
                     text = author,
                     style = typography.metaMono,
-                    color = colors.accent,
+                    color = colors.accentText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.testTag("quoted-tweet-author"),

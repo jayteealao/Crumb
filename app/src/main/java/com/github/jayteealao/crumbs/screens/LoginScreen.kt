@@ -117,7 +117,7 @@ fun LoginScreen(
             Text(
                 text = "WELCOME",
                 style = typography.captionMono,
-                color = colors.accent,
+                color = colors.accentText,
                 modifier = Modifier.testTag("login-kicker"),
             )
             Spacer(modifier = Modifier.height(spacing.md))
@@ -325,7 +325,7 @@ private fun EmailPasswordSignInDialog(
             Text(
                 text = if (isCollision) "EXISTING ACCOUNT FOUND" else "SIGN IN WITH EMAIL",
                 style = typography.captionMono,
-                color = colors.accent,
+                color = colors.accentText,
             )
             Spacer(modifier = Modifier.height(spacing.xs))
             Text(
