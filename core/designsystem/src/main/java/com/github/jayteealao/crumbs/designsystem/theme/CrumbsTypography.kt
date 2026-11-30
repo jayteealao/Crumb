@@ -24,6 +24,8 @@ private val IBMPlexMono =
         Font(resId = R.font.ibm_plex_mono_bold, weight = FontWeight.Bold),
     )
 
+// Every role that carries readable text is at least 12sp: the mono labels
+// (nav tabs, counts, banner and snackbar actions, tags, card meta) were 10sp.
 object CrumbsTypography {
     val displayHeadline =
         TextStyle(
@@ -46,7 +48,7 @@ object CrumbsTypography {
     val titleSection =
         TextStyle(
             fontFamily = IBMPlexMono,
-            fontSize = 11.sp,
+            fontSize = 12.sp,
             lineHeight = 16.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = 1.5.sp,
@@ -63,8 +65,8 @@ object CrumbsTypography {
     val metaMono =
         TextStyle(
             fontFamily = IBMPlexMono,
-            fontSize = 10.sp,
-            lineHeight = 14.sp,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
             fontWeight = FontWeight.Medium,
             letterSpacing = 0.6.sp,
         )
@@ -72,8 +74,8 @@ object CrumbsTypography {
     val captionMono =
         TextStyle(
             fontFamily = IBMPlexMono,
-            fontSize = 10.sp,
-            lineHeight = 14.sp,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = 1.4.sp,
         )
@@ -81,8 +83,8 @@ object CrumbsTypography {
     val tagMono =
         TextStyle(
             fontFamily = IBMPlexMono,
-            fontSize = 10.sp,
-            lineHeight = 14.sp,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
             fontWeight = FontWeight.Medium,
         )
 
