@@ -6,14 +6,19 @@ import com.github.jayteealao.twitter.data.firestore.FirestoreRepository
 import com.github.jayteealao.twitter.models.TweetTagCrossRef
 import com.google.firebase.auth.FirebaseAuth
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -128,5 +133,24 @@ class RepositoryTest {
         runTest(dispatcher) {
             val result = repository.getTagsForItems(emptyList())
             assertTrue(result.isEmpty())
+        }
+
+    @Test
+    fun refreshBookmarks_secondPullWhileTheFirstIsInFlight_isSkipped() =
+        runTest(dispatcher) {
+            // The first pull holds the refresh lock while its poll is still answering.
+            val pollAnswer = CompletableDeferred<Map<*, *>?>()
+            coEvery { callableService.triggerPoll() } coAnswers { pollAnswer.await() }
+
+            val first = launch { repository.refreshBookmarks() }
+            runCurrent()
+            // A second pull during the first must return at once, not start a second sync.
+            repository.refreshBookmarks()
+
+            pollAnswer.complete(mapOf("ok" to true, "itemsAdded" to 3))
+            first.join()
+
+            coVerify(exactly = 1) { callableService.triggerPoll() }
+            verify(exactly = 1) { syncEnqueuer.enqueueRefresh() }
         }
 }

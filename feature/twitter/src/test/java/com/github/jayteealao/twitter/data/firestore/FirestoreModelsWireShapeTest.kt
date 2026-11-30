@@ -252,6 +252,17 @@ class FirestoreModelsWireShapeTest {
     }
 
     @Test
+    fun mediaDocWithExplicitNullDuration_deserializesWithoutThrowing() {
+        // Most photo media docs carry an explicit null duration; a primitive Int setter would
+        // throw and abort the whole batch, the same shape as the old metrics crash.
+        val doc = mediaDoc() + mapOf("durationMs" to null, "duration_ms" to null)
+        val media = read(doc, FirestoreMedia::class.java)
+
+        assertNull("an explicit null must land as null, not throw on a primitive setter", media.durationMs)
+        assertEquals("the Room column is non-null, so the entity coalesces null to 0", 0, media.toTweetMediaEntity("t1").durationMs)
+    }
+
+    @Test
     fun includesDoc_referencedTweetIdComesOnlyFromTheCamelCaseAlias() {
         val dual = read(includesRefDoc(), FirestoreIncludes::class.java)
         assertEquals("q1", dual.referencedTweetId)
