@@ -46,6 +46,17 @@ class TwitterOAuthCoordinator
         private val _results = MutableSharedFlow<OAuthResult>(replay = 1, extraBufferCapacity = 1)
         val results: SharedFlow<OAuthResult> = _results.asSharedFlow()
 
+        // True between launching the X consent tab and receiving its redirect. The
+        // custom-scheme redirect can be fired by any app or web page, so a result
+        // is emitted only while this app actually has an authorize flow open.
+        @Volatile
+        private var authorizePending = false
+
+        /** Marks an authorize flow as open; [launchAuthorize] calls it before the tab opens. */
+        internal fun markAuthorizeLaunched() {
+            authorizePending = true
+        }
+
         /** Drop the replayed result once a consumer has acted on it. */
         @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
         fun consume() {
@@ -84,6 +95,7 @@ class TwitterOAuthCoordinator
                 }
 
             val authorizeUrl = buildAuthorizeUrl(state, challenge)
+            markAuthorizeLaunched()
             val intent =
                 CustomTabsIntent
                     .Builder()
@@ -97,13 +109,23 @@ class TwitterOAuthCoordinator
          * URI and emits the result on the shared flow. Safe to call repeatedly.
          */
         fun handleDeepLink(uri: Uri) {
+            if (uri.path == PATH_COMPLETE || uri.path == PATH_ERROR) {
+                if (!authorizePending) {
+                    Timber.w("TwitterOAuthCoordinator: ignoring an OAuth redirect with no authorize flow open")
+                    return
+                }
+                authorizePending = false
+            }
             when (uri.path) {
                 PATH_COMPLETE -> {
                     _results.tryEmit(OAuthResult.Success)
                 }
 
                 PATH_ERROR -> {
-                    val reason = uri.getQueryParameter("reason") ?: "unknown"
+                    // Only a short snake_case code (the shape the server sends) passes
+                    // through; anything else from the link becomes "unknown".
+                    val raw = uri.getQueryParameter("reason")
+                    val reason = raw?.takeIf { REASON_PATTERN.matches(it) } ?: "unknown"
                     _results.tryEmit(OAuthResult.Failure(reason))
                 }
 
@@ -140,6 +162,7 @@ class TwitterOAuthCoordinator
         }
 
         companion object {
+            private val REASON_PATTERN = Regex("[a-z0-9_]{1,64}")
             private const val VERIFIER_BYTES = 32
             private const val REDIRECT_URI =
                 "https://europe-west2-crumbs-a4fdb.cloudfunctions.net/oauthCallback"

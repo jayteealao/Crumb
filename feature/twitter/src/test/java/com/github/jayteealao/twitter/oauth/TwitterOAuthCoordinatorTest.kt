@@ -28,7 +28,7 @@ class TwitterOAuthCoordinatorTest {
     @Test
     fun handleDeepLink_complete_emitsSuccess() =
         runTest(UnconfinedTestDispatcher()) {
-            val coordinator = TwitterOAuthCoordinator(mockk(relaxed = true))
+            val coordinator = TwitterOAuthCoordinator(mockk(relaxed = true)).apply { markAuthorizeLaunched() }
             val results = mutableListOf<OAuthResult>()
             val collector =
                 backgroundScope.launch {
@@ -45,7 +45,7 @@ class TwitterOAuthCoordinatorTest {
     @Test
     fun handleDeepLink_error_emitsFailureWithReason() =
         runTest(UnconfinedTestDispatcher()) {
-            val coordinator = TwitterOAuthCoordinator(mockk(relaxed = true))
+            val coordinator = TwitterOAuthCoordinator(mockk(relaxed = true)).apply { markAuthorizeLaunched() }
             val results = mutableListOf<OAuthResult>()
             val collector =
                 backgroundScope.launch {
@@ -64,7 +64,7 @@ class TwitterOAuthCoordinatorTest {
     @Test
     fun handleDeepLink_beforeAnySubscriber_isReplayedToTheLateSubscriber_untilConsumed() =
         runTest(UnconfinedTestDispatcher()) {
-            val coordinator = TwitterOAuthCoordinator(mockk(relaxed = true))
+            val coordinator = TwitterOAuthCoordinator(mockk(relaxed = true)).apply { markAuthorizeLaunched() }
             // The redirect lands in a fresh activity instance before any collector exists.
             coordinator.handleDeepLink(Uri.parse("crumbs://graphitenerd.xyz/x-oauth-complete"))
 
@@ -85,7 +85,7 @@ class TwitterOAuthCoordinatorTest {
     @Test
     fun handleDeepLink_unknownPath_emitsNothing() =
         runTest(UnconfinedTestDispatcher()) {
-            val coordinator = TwitterOAuthCoordinator(mockk(relaxed = true))
+            val coordinator = TwitterOAuthCoordinator(mockk(relaxed = true)).apply { markAuthorizeLaunched() }
             val results = mutableListOf<OAuthResult>()
             val collector =
                 backgroundScope.launch {
@@ -142,6 +142,35 @@ class TwitterOAuthCoordinatorTest {
 
             assertEquals(1, results.size)
             assertEquals(OAuthResult.Failure(OAuthResult.Failure.REASON_UNAUTHENTICATED), results.first())
+            collector.cancel()
+        }
+
+    @Test
+    fun handleDeepLink_withNoAuthorizeFlowOpen_emitsNothing() =
+        runTest(UnconfinedTestDispatcher()) {
+            val coordinator = TwitterOAuthCoordinator(mockk(relaxed = true))
+            val results = mutableListOf<OAuthResult>()
+            val collector = backgroundScope.launch { coordinator.results.collect { results += it } }
+            yield()
+            coordinator.handleDeepLink(Uri.parse("crumbs://graphitenerd.xyz/x-oauth-complete"))
+            yield()
+            assertTrue("an unsolicited redirect must not emit", results.isEmpty())
+            collector.cancel()
+        }
+
+    @Test
+    fun handleDeepLink_error_mapsAnUnexpectedReasonToUnknown_andOnlyOnce() =
+        runTest(UnconfinedTestDispatcher()) {
+            val coordinator = TwitterOAuthCoordinator(mockk(relaxed = true)).apply { markAuthorizeLaunched() }
+            val results = mutableListOf<OAuthResult>()
+            val collector = backgroundScope.launch { coordinator.results.collect { results += it } }
+            yield()
+            coordinator.handleDeepLink(
+                Uri.parse("crumbs://graphitenerd.xyz/x-oauth-error?reason=" + Uri.encode("<b>Call us</b>")),
+            )
+            coordinator.handleDeepLink(Uri.parse("crumbs://graphitenerd.xyz/x-oauth-complete"))
+            yield()
+            assertEquals(listOf<OAuthResult>(OAuthResult.Failure("unknown")), results)
             collector.cancel()
         }
 }

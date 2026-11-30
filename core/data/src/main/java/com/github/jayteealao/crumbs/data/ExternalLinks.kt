@@ -17,8 +17,15 @@ fun openExternalUrl(
     context: Context,
     url: String,
 ) {
+    val uri = Uri.parse(url)
+    // Bookmark URLs come from tweets: only web links are opened, never an
+    // intent:, file: or app-specific scheme.
+    if (uri.scheme?.lowercase() !in setOf("http", "https")) {
+        Timber.w("Refusing to open a non-web link")
+        return
+    }
     val intent =
-        Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        Intent(Intent.ACTION_VIEW, uri)
             .addCategory(Intent.CATEGORY_BROWSABLE)
     runCatching { context.startActivity(intent) }
         .onFailure { Timber.w(it, "No activity to open: $url") }
