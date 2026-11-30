@@ -18,6 +18,8 @@ import { logger } from "firebase-functions/v2";
 import { TOKEN_URL } from "./twitter-api";
 import { getRefreshToken, setRefreshToken, getXClientCredentials } from "./secrets";
 
+const REFRESH_TIMEOUT_MS = 15_000;
+
 export interface OAuthRefreshResult {
   accessToken: string;
 }
@@ -73,6 +75,10 @@ export async function refreshXToken(uid: string): Promise<OAuthRefreshResult> {
       refresh_token: storedRt,
       client_id: clientId,
     }),
+    // A stalled socket would otherwise ride undici's ~300 s defaults while the
+    // 30 s poll lease and the 60 s refresh callable expire. The abort surfaces
+    // as a plain error, which runPoll records as refresh_failed.
+    signal: AbortSignal.timeout(REFRESH_TIMEOUT_MS),
   });
 
   if (!refreshResp.ok) {
