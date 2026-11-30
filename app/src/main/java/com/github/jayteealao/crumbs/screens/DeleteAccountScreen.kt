@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -23,10 +22,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.jayteealao.crumbs.designsystem.components.ButtonStyle
 import com.github.jayteealao.crumbs.designsystem.components.CrumbsButton
+import com.github.jayteealao.crumbs.designsystem.components.CrumbsProgressIndicator
+import com.github.jayteealao.crumbs.designsystem.components.ProgressSize
 import com.github.jayteealao.crumbs.designsystem.layouts.OverlayShell
 import com.github.jayteealao.crumbs.designsystem.theme.LocalCrumbsColors
 import com.github.jayteealao.crumbs.designsystem.theme.LocalCrumbsSpacing
@@ -36,13 +40,11 @@ import com.github.jayteealao.crumbs.designsystem.theme.LocalCrumbsTypography
 /**
  * Full-screen entry point for the account-deletion flow.
  *
- * Shows a single "DELETE ACCOUNT" action with a double-confirmation dialog.
- * On server confirmation the composable invokes [onAccountDeleted] so the
- * caller can navigate to the login screen and clear the back-stack.
- *
- * Wiring into navigation (follow-up task): add a `Screens.DELETE_ACCOUNT`
- * entry to `Crumbs.kt` / the `Screens` enum, and link to it from
- * [SettingsScreen] (or the caller's preferred entry point).
+ * Shows a single "DELETE ACCOUNT" action behind one confirmation dialog, and
+ * a labelled progress row while the erasure runs. On server confirmation the
+ * composable invokes [onAccountDeleted] so the caller can navigate to the login
+ * screen and clear the back-stack. Reached from [SettingsScreen] through the
+ * `Screens.DELETE_ACCOUNT` destination.
  *
  * @param onAccountDeleted Called after the server confirms erasure and local
  *   sign-out completes. Navigate to the login / onboarding destination here.
@@ -118,10 +120,21 @@ fun DeleteAccountScreen(
         Spacer(Modifier.height(spacing.lg))
 
         if (isInProgress) {
-            CircularProgressIndicator(
-                color = colors.ink,
-                modifier = Modifier.testTag("delete-account-progress"),
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier =
+                    Modifier
+                        .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
+                        .testTag("delete-account-progress"),
+            ) {
+                CrumbsProgressIndicator(size = ProgressSize.Small, color = colors.ink)
+                Spacer(Modifier.width(spacing.sm))
+                Text(
+                    text = "DELETING YOUR ACCOUNT...",
+                    style = typography.captionMono,
+                    color = colors.ink,
+                )
+            }
         } else {
             CrumbsButton(
                 onClick = { showConfirm = true },
