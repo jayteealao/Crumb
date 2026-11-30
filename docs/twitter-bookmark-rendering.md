@@ -104,8 +104,12 @@ reads OpenGraph metadata after a tweet is written. It is best-effort: the link U
 is always stored, while the title and image are optional, so a card always has at
 least a tappable URL chip even when enrichment fails. Tapping the preview opens the
 external link; tapping the rest of the card opens the tweet. Because enrichment
-reaches arbitrary outbound URLs, it is constrained to safe public destinations and
-refuses redirects, so a malicious link cannot steer it at internal infrastructure.
+reaches arbitrary outbound URLs, it is constrained to safe public destinations: it
+follows at most five redirects and re-checks the host of every hop, and the socket
+re-checks the address it connects to, so neither a redirect nor a DNS answer that
+changes between check and connect can steer it at internal infrastructure. When a
+site blocks the plain fetch, a known oEmbed provider or the self-hosted preview
+service (iframely, on Cloud Run) is tried instead, under the same guards.
 
 ## How the pieces relate
 
@@ -126,10 +130,12 @@ versioned sequentially so an upgrade never crashes on an older database.
   maintaining a separate ordinal.
 - Type filters that depend on media or link data under-match until the corresponding
   backfill has populated those fields; they self-correct as data lands.
-- A few heavier items remain intentionally deferred (see the changelog's follow-up
-  notes): an incremental redesign of the pending-delete diff to avoid a
-  full-collection read, full-file encryption of the local token store, and deeper
-  batching of link enrichment.
+- A few items remain intentionally deferred: full-file encryption of the local
+  token store (today the token *values* are encrypted at rest; the rest of the
+  preferences file is not), and deeper batching of link enrichment.
+- A bookmark removed on X is flagged for removal only by the daily full pass, and
+  only while the stored corpus is under X's 800-bookmark window; above it the API
+  cannot tell a removed bookmark from one that aged out of the window.
 
 ## Further reading
 
