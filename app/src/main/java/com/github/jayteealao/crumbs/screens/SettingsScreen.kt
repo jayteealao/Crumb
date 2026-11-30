@@ -131,7 +131,7 @@ fun SettingsScreen(
         if (!err.isNullOrBlank()) {
             Spacer(Modifier.height(spacing.xs))
             Text(
-                text = "ERROR · ${err.uppercase()}",
+                text = syncErrorMessage(err),
                 style = typography.captionMono,
                 color = colors.error,
                 modifier = Modifier.testTag("settings-x-error"),
@@ -247,3 +247,34 @@ private val timestampFormat: SimpleDateFormat by lazy {
 }
 
 private fun formatTimestamp(date: Date?): String = if (date == null) "Never" else timestampFormat.format(date)
+
+/**
+ * Plain-language copy for a server sync error code, with the next step. The raw
+ * code is never shown; an unknown code reads as a generic failure.
+ */
+internal fun syncErrorMessage(code: String): String =
+    when (code) {
+        "refresh_revoked", "x_unauthorized", "no_refresh_token", "missing_refresh_token" -> {
+            "X access was revoked or has expired. Reconnect X."
+        }
+
+        "rate_limited" -> {
+            "X is limiting requests. Sync will try again later."
+        }
+
+        "x_payment_required" -> {
+            "X is not accepting requests from Crumbs right now. Sync will try again later."
+        }
+
+        "x_unavailable" -> {
+            "X could not be reached. Sync will try again later."
+        }
+
+        "token_not_saved", "refresh_failed" -> {
+            "Sync couldn't renew X access. If this persists, reconnect X."
+        }
+
+        else -> {
+            "Sync failed. It will try again later."
+        }
+    }

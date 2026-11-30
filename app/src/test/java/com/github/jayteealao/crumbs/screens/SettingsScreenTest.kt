@@ -173,4 +173,10 @@ class SettingsScreenTest {
         composeTestRule.onNodeWithTag("settings-connect-x").assertIsDisplayed()
         composeTestRule.onNodeWithTag("settings-disconnect-x").assertDoesNotExist()
     }
+
+    @Test
+    fun syncErrorMessage_neverShowsTheRawCode() {
+        org.junit.Assert.assertEquals("X access was revoked or has expired. Reconnect X.", syncErrorMessage("refresh_revoked"))
+        org.junit.Assert.assertEquals("Sync failed. It will try again later.", syncErrorMessage("partial_page"))
+    }
 }
