@@ -1,7 +1,7 @@
 rules_version = '2';
 
 // Crumbs Firestore security rules.
-// - Per-user scope at /users/{uid}/** is readable/writable only by the matching
+// - Per-user scope at /users/{uid}/** is readable only by the matching
 //   uid AND only if the user's VERIFIED email is present in the allowlist map at
 //   /config/allowed_emails (map field `emails`, key = email, value = true).
 // - CRITICAL: the /config/allowed_emails document must exist with the
@@ -14,14 +14,25 @@ rules_version = '2';
 //   under this ruleset and can be deleted via Admin SDK once verified.
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /users/{uid}/{document=**} {
-      allow read, write: if request.auth != null
+    function isAllowlistedOwner(uid) {
+      return request.auth != null
         && request.auth.uid == uid
         && request.auth.token.email is string
         && request.auth.token.email_verified == true
         && exists(/databases/$(database)/documents/config/allowed_emails)
         && get(/databases/$(database)/documents/config/allowed_emails)
              .data.get("emails", {})[request.auth.token.email] == true;
+    }
+    // The server (Admin SDK, which bypasses these rules) is the only writer of
+    // the corpus and of sync_status. The client reads its own subtree and may
+    // only set its per-bookmark delete decision on an existing tweet doc.
+    match /users/{uid}/{document=**} {
+      allow read: if isAllowlistedOwner(uid);
+    }
+    match /users/{uid}/tweets/{tweetId} {
+      allow update: if isAllowlistedOwner(uid)
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(["deleted", "deletedAt", "pending_delete"]);
     }
     match /{document=**} {
       allow read, write: if false;
