@@ -312,13 +312,18 @@ tasks.register("verifyCutoverDeletions") {
         ] as Set
         def excludedDirSegments = [".ai", "Crumbs-handoff", "scripts", "node_modules", "build"]
         def found = []
+        def scanned = 0
         searchRoots.each { root ->
             if (!root.isDirectory()) return
             root.eachFileRecurse { f ->
                 if (!f.isFile()) return
                 if (f.name.endsWith(".kt") == false) return
                 if (f.name in excludedFileNames) return
-                if (excludedDirSegments.any { f.path.contains(it) }) return
+                // Match whole path segments relative to the search root, so a
+                // checkout under e.g. /work/build-agent/ is not skipped wholesale.
+                def segments = root.toPath().relativize(f.toPath()).collect { it.toString() }
+                if (segments.any { it in excludedDirSegments }) return
+                scanned++
                 def text = f.text
                 symbols.each { pattern ->
                     def matched = pattern instanceof java.util.regex.Pattern
@@ -331,13 +336,16 @@ tasks.register("verifyCutoverDeletions") {
                 }
             }
         }
+        if (scanned == 0) {
+            throw new GradleException("Cutover deletion gate scanned no Kotlin files; check its search roots.")
+        }
         if (!found.isEmpty()) {
             throw new GradleException(
                 "Cutover deletion gate FAILED. Forbidden symbols reappeared:\n" +
                 found.collect { "  - $it" }.join("\n")
             )
         }
-        logger.lifecycle("verifyCutoverDeletions: PASS")
+        logger.lifecycle("verifyCutoverDeletions: PASS ($scanned files)")
     }
 }
 tasks.named("check") { dependsOn("verifyCutoverDeletions") }
