@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -166,6 +167,7 @@ fun LoginScreen(
                     modifier =
                         Modifier
                             .testTag("login-email-link")
+                            .minimumInteractiveComponentSize()
                             .clickable(enabled = !uiState.firebaseSigningIn) { onSignInWithEmail() }
                             .padding(vertical = spacing.xs),
                 )
@@ -393,6 +395,7 @@ private fun EmailPasswordSignInDialog(
                     Modifier
                         .testTag("login-email-cancel")
                         .semantics { role = Role.Button }
+                        .minimumInteractiveComponentSize()
                         .clickable(onClickLabel = "Cancel", onClick = onDismiss)
                         .padding(vertical = spacing.xs),
             )

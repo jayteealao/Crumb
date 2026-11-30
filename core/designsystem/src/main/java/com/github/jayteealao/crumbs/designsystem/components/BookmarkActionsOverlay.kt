@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -200,7 +201,8 @@ fun BookmarkActionsOverlay(
                         color = colors.accentText,
                         modifier =
                             Modifier
-                                .clickable { tagEditorVisible = true }
+                                .minimumInteractiveComponentSize()
+                                .clickable(role = Role.Button) { tagEditorVisible = true }
                                 .testTag("bookmark-actions-add-tag"),
                     )
                 }
