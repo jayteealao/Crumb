@@ -6,6 +6,7 @@ import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import com.github.jayteealao.crumbs.models.BookmarkTextLink
 
@@ -54,7 +55,8 @@ fun buildBodyAnnotatedString(
                     url = link.expandedUrl,
                     styles =
                         TextLinkStyles(
-                            style = SpanStyle(color = accentColor),
+                            // Underlined so a link is not marked by colour alone.
+                            style = SpanStyle(color = accentColor, textDecoration = TextDecoration.Underline),
                         ),
                     linkInteractionListener = { onLinkClick(link.expandedUrl) },
                 ),

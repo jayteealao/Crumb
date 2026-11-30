@@ -613,7 +613,7 @@ private fun TwitterCardBody(
             buildBodyAnnotatedString(
                 text = bookmark.previewText,
                 textLinks = bookmark.textLinks,
-                accentColor = colors.accent,
+                accentColor = colors.accentText,
                 onLinkClick = onLinkClick,
             ),
         style = typography.bodyMono,
@@ -673,7 +673,7 @@ private fun RedditCardBody(
             buildBodyAnnotatedString(
                 text = bookmark.previewText,
                 textLinks = bookmark.textLinks,
-                accentColor = colors.accent,
+                accentColor = colors.accentText,
                 onLinkClick = onLinkClick,
             ),
         style = typography.bodyMono,
