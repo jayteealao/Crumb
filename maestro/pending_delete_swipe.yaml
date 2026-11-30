@@ -1,5 +1,5 @@
-# Pending-delete swipe round-trip — strikethrough renders, swipe LEFT confirms (row leaves),
-# swipe RIGHT cancels (strikethrough vanishes). Two seeded `pending_delete = true` rows.
+# Pending-delete swipe round-trip — strikethrough renders, swipe RIGHT confirms (row leaves),
+# swipe LEFT cancels (strikethrough vanishes). Two seeded `pending_delete = true` rows.
 # Login wall bypassed via the existing `login-skip-auth` debug branch, same pattern as
 # happy_path.yaml / long_press.yaml / _probe.yaml.
 appId: com.github.jayteealao.crumbs
@@ -42,8 +42,8 @@ appId: com.github.jayteealao.crumbs
 - assertVisible:
     id: "bookmark-card-pending-debug-pending-1"
 - swipe:
-    start: "88%, 37%"
-    end: "8%, 37%"
+    start: "12%, 37%"
+    end: "92%, 37%"
 - extendedWaitUntil:
     notVisible:
       id: "bookmark-card-pending-debug-pending-1"
@@ -52,8 +52,8 @@ appId: com.github.jayteealao.crumbs
 - assertVisible:
     id: "bookmark-card-pending-debug-pending-2"
 - swipe:
-    start: "12%, 22%"
-    end: "92%, 22%"
+    start: "88%, 22%"
+    end: "8%, 22%"
 - extendedWaitUntil:
     notVisible:
       id: "bookmark-card-strikethrough"

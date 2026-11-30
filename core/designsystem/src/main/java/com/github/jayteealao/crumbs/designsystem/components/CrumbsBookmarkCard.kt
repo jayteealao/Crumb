@@ -31,7 +31,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
@@ -126,17 +128,29 @@ fun CrumbsBookmarkCard(
         )
     }
     if (bookmark.pendingDelete) {
+        // Removed on X: swipe right removes it here too, swipe left keeps it. The
+        // panel under the dragged card names the outcome, and the same two choices
+        // are accessibility actions for keyboard and screen-reader users.
+        // The swipe box asks to confirm the same target more than once during one
+        // gesture; act on the first ask only.
+        val decided = remember(bookmark.id) { booleanArrayOf(false) }
         val dismissState =
             rememberSwipeToDismissBoxState(
                 confirmValueChange = { value ->
                     when (value) {
                         SwipeToDismissBoxValue.StartToEnd -> {
-                            onCancelDeletePending?.invoke(bookmark.id)
+                            if (!decided[0]) {
+                                decided[0] = true
+                                onConfirmDeletePending?.invoke(bookmark.id)
+                            }
                             true
                         }
 
                         SwipeToDismissBoxValue.EndToStart -> {
-                            onConfirmDeletePending?.invoke(bookmark.id)
+                            if (!decided[0]) {
+                                decided[0] = true
+                                onCancelDeletePending?.invoke(bookmark.id)
+                            }
                             true
                         }
 
@@ -146,10 +160,46 @@ fun CrumbsBookmarkCard(
                     }
                 },
             )
+        val colors = LocalCrumbsColors.current
+        val typography = LocalCrumbsTypography.current
         SwipeToDismissBox(
             state = dismissState,
-            modifier = modifier.testTag("bookmark-card-pending-${bookmark.id}"),
-            backgroundContent = {},
+            modifier =
+                modifier
+                    .semantics {
+                        customActions =
+                            listOf(
+                                CustomAccessibilityAction("Remove") {
+                                    onConfirmDeletePending?.invoke(bookmark.id)
+                                    true
+                                },
+                                CustomAccessibilityAction("Keep") {
+                                    onCancelDeletePending?.invoke(bookmark.id)
+                                    true
+                                },
+                            )
+                    }.testTag("bookmark-card-pending-${bookmark.id}"),
+            backgroundContent = {
+                val direction = dismissState.dismissDirection
+                if (direction != SwipeToDismissBoxValue.Settled) {
+                    val remove = direction == SwipeToDismissBoxValue.StartToEnd
+                    Box(
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .background(if (remove) colors.error else colors.ink)
+                                .padding(horizontal = 16.dp)
+                                .testTag("bookmark-card-swipe-panel"),
+                        contentAlignment = if (remove) Alignment.CenterStart else Alignment.CenterEnd,
+                    ) {
+                        Text(
+                            text = if (remove) "REMOVE" else "KEEP",
+                            style = typography.captionMono,
+                            color = colors.surface,
+                        )
+                    }
+                }
+            },
         ) {
             content(Modifier)
         }
