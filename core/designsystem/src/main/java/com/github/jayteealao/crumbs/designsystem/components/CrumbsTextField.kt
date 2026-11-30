@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -74,21 +75,26 @@ fun CrumbsSearchField(
     val typography = LocalCrumbsTypography.current
     val backInteraction = remember { MutableInteractionSource() }
 
-    val caretAlpha by rememberInfiniteTransition(label = "caret").animateFloat(
-        initialValue = 1f,
-        targetValue = 0f,
-        animationSpec =
-            infiniteRepeatable(
-                animation =
-                    keyframes {
-                        durationMillis = 1000
-                        1f at 0
-                        0f at 500
-                    },
-                repeatMode = RepeatMode.Restart,
-            ),
-        label = "caret-alpha",
-    )
+    // A hard 500ms on / 500ms off blink: each half is held flat and the switch takes
+    // 1ms. The keyframes 1f at 0 / 0f at 500 alone faded out over 500ms, then snapped.
+    val caretAlpha =
+        rememberInfiniteTransition(label = "caret").animateFloat(
+            initialValue = 1f,
+            targetValue = 0f,
+            animationSpec =
+                infiniteRepeatable(
+                    animation =
+                        keyframes {
+                            durationMillis = 1000
+                            1f at 0
+                            1f at 499
+                            0f at 500
+                            0f at 999
+                        },
+                    repeatMode = RepeatMode.Restart,
+                ),
+            label = "caret-alpha",
+        )
 
     Row(
         modifier =
@@ -163,7 +169,9 @@ fun CrumbsSearchField(
                                 Modifier
                                     .width(1.5.dp)
                                     .height(18.dp)
-                                    .background(colors.ink.copy(alpha = caretAlpha))
+                                    // Alpha read in the layer, so a blink redraws without recomposing.
+                                    .graphicsLayer { alpha = caretAlpha.value }
+                                    .background(colors.ink)
                                     .testTag("search-field-caret"),
                         )
                     }
