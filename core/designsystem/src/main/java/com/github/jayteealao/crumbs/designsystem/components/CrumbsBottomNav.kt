@@ -5,13 +5,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
@@ -20,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -71,8 +70,10 @@ fun CrumbsBottomNav(
                     .height(stroke.regular)
                     .background(colors.ink),
         )
-        // A minimum, not a fixed height: the row grows with the system font size.
-        Row(modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).height(IntrinsicSize.Min)) {
+        // 52dp at normal text, growing with the label's line height at larger font
+        // sizes so the tab labels never clip.
+        val rowHeight = maxOf(52.dp, with(LocalDensity.current) { typography.captionMono.lineHeight.toDp() } + 36.dp)
+        Row(modifier = Modifier.fillMaxWidth().height(rowHeight)) {
             BottomNavTab.entries.forEachIndexed { index, tab ->
                 val isSelected = tab == selected
                 val interactionSource = remember { MutableInteractionSource() }
