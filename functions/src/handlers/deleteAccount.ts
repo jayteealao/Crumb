@@ -102,6 +102,7 @@ export const deleteAccount = onCall(
       logger.warn("delete_account_secret_warn", {
         uid,
         error: (err as Error).message,
+        stack: (err as Error).stack,
       });
     }
 
@@ -112,6 +113,7 @@ export const deleteAccount = onCall(
       logger.error("delete_account_auth_failed", {
         uid,
         error: (err as Error).message,
+        stack: (err as Error).stack,
       });
       throw new HttpsError("internal", "auth_delete_failed");
     }

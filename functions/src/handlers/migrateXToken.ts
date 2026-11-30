@@ -71,12 +71,23 @@ export const migrateXToken = onCall(async (request) => {
     logger.error("migrate_x_token_network_failure", {
       uid,
       error: (err as Error).message,
+      stack: (err as Error).stack,
     });
     throw new HttpsError("internal", "x_unreachable");
   }
 
   if (!response.ok) {
-    logger.info("migrate_x_token_invalid", { uid, status: response.status });
+    // A 4xx is a bad or expired token the device held; a 5xx or 429 is X's
+    // side and must reach WARN filtering.
+    const xError = await response
+      .json()
+      .then((b: unknown) => {
+        const e = (b as { error?: unknown } | null)?.error;
+        return typeof e === "string" ? e : undefined;
+      })
+      .catch(() => undefined);
+    const level = response.status >= 500 || response.status === 429 ? "warn" : "info";
+    logger[level]("migrate_x_token_invalid", { uid, status: response.status, error: xError });
     return { ok: false, reason: "invalid" };
   }
 
@@ -115,6 +126,7 @@ export const migrateXToken = onCall(async (request) => {
       logger.error("migrate_x_token_fanout_poll_failed", {
         uid,
         error: (err as Error).message,
+        stack: (err as Error).stack,
       });
     }
   })();

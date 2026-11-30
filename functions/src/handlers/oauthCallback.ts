@@ -72,6 +72,12 @@ export const oauthCallback = onRequest(async (req, res) => {
     const state = firstQueryValue(req.query.state);
 
     if (!code || !state) {
+      // X redirects with ?error=access_denied when the user cancels consent.
+      logger.warn("oauth_callback_missing_params", {
+        hasCode: Boolean(code),
+        hasState: Boolean(state),
+        error: firstQueryValue(req.query.error),
+      });
       res.status(400).send("missing params");
       return;
     }
@@ -80,7 +86,10 @@ export const oauthCallback = onRequest(async (req, res) => {
     let claims;
     try {
       claims = await verifyOAuthState(state);
-    } catch {
+    } catch (err) {
+      // An expired, forged or malformed state; also a signing-key or clock fault,
+      // which would otherwise surface only as users failing to link.
+      logger.warn("oauth_callback_state_rejected", { reason: (err as Error).message });
       res.status(400).send("invalid state");
       return;
     }
@@ -135,7 +144,10 @@ export const oauthCallback = onRequest(async (req, res) => {
 
     if (!response.ok) {
       const errorCode = await extractErrorCode(response);
-      logger.info("oauth_callback_token_exchange_failed", {
+      // A 4xx is the user's (an expired or reused code); a 5xx is X's outage or
+      // our client misconfiguration and must reach error alerting.
+      const level = response.status >= 500 ? "error" : "warn";
+      logger[level]("oauth_callback_token_exchange_failed", {
         uid: claims.uid,
         status: response.status,
         error: errorCode,
@@ -206,7 +218,7 @@ export const oauthCallback = onRequest(async (req, res) => {
 
     res.redirect(302, DEEP_LINK_SUCCESS);
   } catch (e) {
-    logger.error("oauth_callback_unexpected", { code: (e as Error).message });
+    logger.error("oauth_callback_unexpected", { error: (e as Error).message, stack: (e as Error).stack });
     res.status(500).send("internal");
   }
 });

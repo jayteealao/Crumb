@@ -63,7 +63,7 @@ export const dailyPoll = onSchedule(
           const result = await runPoll(uid, { reason: "scheduled", reconcile });
           logger.info("daily_poll_user_completed", { uid, result });
         } catch (e) {
-          logger.error("daily_poll_user_failed", { uid, code: (e as Error).message });
+          logger.error("daily_poll_user_failed", { uid, error: (e as Error).message, stack: (e as Error).stack });
         }
       }
     };

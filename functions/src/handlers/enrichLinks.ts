@@ -40,7 +40,7 @@ export const enrichTweetLinks = onDocumentCreated(
       const outcome = await runEnrichLinks(db(), uid, tweetId, entities, ogFetch, { log: logger });
       logger.info("enrich_links_done", { uid, tweetId, outcome });
     } catch (e) {
-      logger.error("enrich_links_failed", { uid, tweetId, code: (e as Error).message });
+      logger.error("enrich_links_failed", { uid, tweetId, error: (e as Error).message, stack: (e as Error).stack });
     }
   },
 );

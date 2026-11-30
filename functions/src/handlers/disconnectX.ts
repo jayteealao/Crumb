@@ -44,6 +44,7 @@ export const disconnectX = onCall(async (request) => {
     logger.error("disconnect_x_delete_secret_failed", {
       uid,
       error: (err as Error).message,
+      stack: (err as Error).stack,
     });
     throw new HttpsError("internal", "delete_failed");
   }
