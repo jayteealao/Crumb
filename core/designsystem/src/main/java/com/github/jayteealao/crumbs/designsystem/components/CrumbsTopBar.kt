@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -123,13 +124,11 @@ fun CrumbsTopBar(
                         )
                     }
                 }
-                // 44dp square trailing action.
+                // 44dp square trailing action inside a 48dp touch target.
                 Box(
                     modifier =
                         Modifier
-                            .size(44.dp)
-                            .background(trailing.bg(colors))
-                            .border(stroke.regular, colors.ink)
+                            .minimumInteractiveComponentSize()
                             .clickable(
                                 interactionSource = trailingInteraction,
                                 indication = null,
@@ -137,7 +136,10 @@ fun CrumbsTopBar(
                             ) {
                                 if (trailing == TopBarAction.Search) onSearchActiveChange(true)
                                 onTrailingClick()
-                            }.testTag("top-bar-trailing-${trailing::class.simpleName?.lowercase()}"),
+                            }.size(44.dp)
+                            .background(trailing.bg(colors))
+                            .border(stroke.regular, colors.ink)
+                            .testTag("top-bar-trailing-${trailing::class.simpleName?.lowercase()}"),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(

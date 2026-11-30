@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -93,23 +94,25 @@ fun CrumbsSearchField(
         modifier =
             modifier
                 .fillMaxWidth()
-                .height(36.dp)
+                // 48dp so the 36dp back and clear squares sit in full touch targets.
+                .height(48.dp)
                 .testTag("search-field"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // 36dp square back button.
+        // 36dp square back button inside a 48dp touch target.
         Box(
             modifier =
                 Modifier
-                    .size(36.dp)
-                    .background(colors.surface)
-                    .border(stroke.regular, colors.ink)
+                    .minimumInteractiveComponentSize()
                     .clickable(
                         interactionSource = backInteraction,
                         indication = null,
                         role = Role.Button,
                     ) { onBack() }
+                    .size(36.dp)
+                    .background(colors.surface)
+                    .border(stroke.regular, colors.ink)
                     .testTag("search-field-back"),
             contentAlignment = Alignment.Center,
         ) {

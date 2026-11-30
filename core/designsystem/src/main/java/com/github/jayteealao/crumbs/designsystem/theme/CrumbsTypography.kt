@@ -31,7 +31,7 @@ object CrumbsTypography {
         TextStyle(
             fontFamily = FunnelDisplay,
             fontSize = 32.sp,
-            lineHeight = 32.sp,
+            lineHeight = 36.sp, // 1.1+: wrapped headlines must not touch descenders
             fontWeight = FontWeight.Bold,
             letterSpacing = (-0.6).sp,
         )
@@ -40,7 +40,7 @@ object CrumbsTypography {
         TextStyle(
             fontFamily = FunnelDisplay,
             fontSize = 22.sp,
-            lineHeight = 24.sp,
+            lineHeight = 25.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = (-0.4).sp,
         )
