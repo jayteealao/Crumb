@@ -31,8 +31,10 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 pass() { echo "PASS: $*"; }
 
 echo "==> Verifying function runtime service account on each deployed function"
+# Every function exported by functions/src/index.ts (the crumb-oauth codebase).
 for FN in dailyPoll triggerPoll oauthCallback mintOAuthState warmUp \
-          enrichTweetLinks backfillTweetLinks backfillQuotedTweets; do
+          migrateXToken disconnectX deleteAccount \
+          enrichTweetLinks backfillTweetLinks backfillQuotedTweets backfillTweetMedia; do
   RUNTIME_SA=$(gcloud functions describe "$FN" \
     --gen2 \
     --region=europe-west2 \
