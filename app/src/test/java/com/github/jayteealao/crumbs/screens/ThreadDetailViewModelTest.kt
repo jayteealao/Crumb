@@ -1,6 +1,7 @@
 package com.github.jayteealao.crumbs.screens
 
 import androidx.lifecycle.SavedStateHandle
+import com.github.jayteealao.twitter.data.ThreadRepository
 import com.github.jayteealao.twitter.data.TweetDao
 import com.github.jayteealao.twitter.models.TweetData
 import com.github.jayteealao.twitter.models.TweetEntity
@@ -119,7 +120,7 @@ class ThreadDetailViewModelTest {
             } else {
                 SavedStateHandle()
             }
-        return ThreadDetailViewModel(tweetDao, handle)
+        return ThreadDetailViewModel(ThreadRepository(tweetDao), handle)
     }
 
     /** Subscribe to uiState so WhileSubscribed activates upstream collection. */

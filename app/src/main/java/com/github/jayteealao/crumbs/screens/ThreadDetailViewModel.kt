@@ -4,7 +4,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.jayteealao.crumbs.models.Bookmark
-import com.github.jayteealao.twitter.data.TweetDao
+import com.github.jayteealao.twitter.data.ThreadRepository
 import com.github.jayteealao.twitter.models.TweetData
 import com.github.jayteealao.twitter.screens.toBookmark
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -37,7 +37,7 @@ import javax.inject.Inject
 class ThreadDetailViewModel
     @Inject
     constructor(
-        private val tweetDao: TweetDao,
+        private val threadRepository: ThreadRepository,
         savedStateHandle: SavedStateHandle,
     ) : ViewModel() {
         private val bookmarkId: String? = savedStateHandle["bookmarkId"]
@@ -70,7 +70,7 @@ class ThreadDetailViewModel
                                     ),
                                 )
                             } else {
-                                tweetDao.tweetsByConversationId(convoId).map { rows ->
+                                threadRepository.observeConversation(convoId).map { rows ->
                                     val replies =
                                         rows
                                             .asSequence()
@@ -102,7 +102,7 @@ class ThreadDetailViewModel
                         }
 
                         else -> {
-                            tweetDao.getTweetById(id)?.let { RootResolution.Found(it) }
+                            threadRepository.getTweet(id)?.let { RootResolution.Found(it) }
                                 ?: RootResolution.NotFound
                         }
                     }
