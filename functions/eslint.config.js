@@ -20,7 +20,7 @@ module.exports = [
       "no-implicit-coercion": "error",
       "@typescript-eslint/no-explicit-any": "error",
       "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
-      // The Node 20 runtime ships fetch via undici. Pulling undici as a direct
+      // The Node 24 runtime ships fetch via undici. Pulling undici as a direct
       // dependency drifts from what's actually loaded at runtime.
       "no-restricted-imports": [
         "error",
@@ -28,7 +28,7 @@ module.exports = [
           paths: [
             {
               name: "undici",
-              message: "Node 20 ships a global fetch; do not add an explicit undici dep.",
+              message: "Node 24 ships a global fetch; do not add an explicit undici dep.",
             },
           ],
         },
