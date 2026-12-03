@@ -1,11 +1,20 @@
 package com.github.jayteealao.crumbs.designsystem.components
 
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onRoot
+import androidx.test.core.app.ApplicationProvider
+import coil.Coil
+import coil.ImageLoader
+import coil.annotation.ExperimentalCoilApi
+import coil.test.FakeImageLoaderEngine
 import com.github.jayteealao.crumbs.designsystem.theme.CrumbsTheme
 import com.github.jayteealao.crumbs.models.BookmarkSource
 import com.github.takahirom.roborazzi.captureRoboImage
+import org.junit.After
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -13,12 +22,36 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
+@OptIn(ExperimentalCoilApi::class)
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34])
 class ProfileComponentsTest {
     @get:Rule
     val composeTestRule = createAndroidComposeRule<ComponentActivity>()
+
+    // Deterministic Coil fake: every avatar request resolves synchronously to a solid mid-gray
+    // drawable. With the default loader the placeholder URLs go to the network, and whether the
+    // load fails before the capture depends on the host's resolver, so the goldens flaked on CI.
+    @Before
+    fun installFakeImageLoader() {
+        val engine =
+            FakeImageLoaderEngine
+                .Builder()
+                .default(ColorDrawable(Color.rgb(0x88, 0x88, 0x88)))
+                .build()
+        Coil.setImageLoader(
+            ImageLoader
+                .Builder(ApplicationProvider.getApplicationContext())
+                .components { add(engine) }
+                .build(),
+        )
+    }
+
+    @After
+    fun resetImageLoader() {
+        Coil.reset()
+    }
 
     @Test
     fun profile_medium_noStats_light() {
