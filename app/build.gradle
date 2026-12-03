@@ -6,7 +6,7 @@ plugins {
     id 'com.google.gms.google-services'
     id 'com.google.firebase.crashlytics'
     id 'project-report'
-    id 'io.github.takahirom.roborazzi' version '1.60.0'
+    id 'io.github.takahirom.roborazzi' version '1.80.0'
     id 'org.jmailen.kotlinter'
 }
 
