@@ -182,7 +182,7 @@ tasks.named { it in ["packageRelease", "packageReleaseBundle"] }.configureEach {
 // any transitive that wants 1.7.x.
 configurations.all {
     resolutionStrategy {
-        force 'org.jetbrains.kotlinx:kotlinx-serialization-core:1.8.1'
+        force 'org.jetbrains.kotlinx:kotlinx-serialization-core:1.13.0'
     }
 }
 
