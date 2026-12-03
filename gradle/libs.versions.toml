@@ -52,7 +52,7 @@ datastorePreferences = {module = "androidx.datastore:datastore-preferences", ver
 #retrofit
 retrofit-core = { module = "com.squareup.retrofit2:retrofit", version.ref = "retrofit" }
 retrofit-gson = { module = "com.squareup.retrofit2:converter-gson", version.ref = "retrofit" }
-retrofit-sandwich = { module = "com.github.skydoves:sandwich", version = "1.3.1" }
+retrofit-sandwich = { module = "com.github.skydoves:sandwich", version = "1.3.9" }
 #room
 room-runtime = {module = "androidx.room:room-runtime", version.ref = "room"}
 room-compiler = {module = "androidx.room:room-compiler", version.ref = "room"}
